@@ -220,6 +220,11 @@ async function btechApiFetch(
 
 function extractErrorMessage(data: Record<string, unknown>): string {
   if (typeof data.message === "string" && data.message) return data.message;
+  if (data.message && typeof data.message === "object") {
+    const msgObj = data.message as Record<string, unknown>;
+    if (typeof msgObj.ar === "string" && msgObj.ar) return msgObj.ar;
+    if (typeof msgObj.en === "string" && msgObj.en) return msgObj.en;
+  }
   if (typeof data.detail === "string" && data.detail) return data.detail;
   if (Array.isArray(data.detail) && data.detail.length > 0) {
     const first = data.detail[0] as Record<string, unknown> | string;
@@ -234,10 +239,44 @@ function classifyCartError(
   status: number,
   data: Record<string, unknown>,
 ): { reason: string; message?: string } {
-  const msg = extractErrorMessage(data);
-  const lower = msg.toLowerCase();
+  const rawMsg = extractErrorMessage(data);
+  const code = String(data.code || "").toUpperCase();
+  const details =
+    data.details && typeof data.details === "object"
+      ? (data.details as Record<string, unknown>)
+      : null;
+  const maxAllowed =
+    details && typeof details.maximum_allowed_stock === "number"
+      ? details.maximum_allowed_stock
+      : undefined;
+
+  const enMsg =
+    data.message && typeof data.message === "object" && typeof (data.message as Record<string, unknown>).en === "string"
+      ? String((data.message as Record<string, unknown>).en)
+      : "";
+  const lower = `${code} ${rawMsg} ${enMsg}`.toLowerCase();
+
   if (status === 401 || status === 403) {
-    return { reason: "login_required", message: msg || undefined };
+    return { reason: "login_required", message: rawMsg || undefined };
+  }
+  if (code === "NOT_ENOUGH_STOCK" || (typeof maxAllowed === "number" && maxAllowed > 0)) {
+    const msg =
+      typeof maxAllowed === "number" && maxAllowed > 0
+        ? `${rawMsg || "الكمية المطلوبة أكبر من المتاح في المخزون"} (الحد الأقصى المتاح: ${maxAllowed})`
+        : rawMsg || "الكمية المطلوبة غير متاحة في المخزون";
+    return {
+      reason: maxAllowed === 0 ? "out_of_stock" : "max_quantity",
+      message: msg,
+    };
+  }
+  if (
+    lower.includes("maximum") ||
+    lower.includes("max") ||
+    lower.includes("limit") ||
+    lower.includes("exceed") ||
+    lower.includes("الحد الأقصى")
+  ) {
+    return { reason: "max_quantity", message: rawMsg || undefined };
   }
   if (
     lower.includes("out of stock") ||
@@ -248,21 +287,12 @@ function classifyCartError(
     lower.includes("نفد") ||
     lower.includes("غير متوفر")
   ) {
-    return { reason: "out_of_stock", message: msg || undefined };
-  }
-  if (
-    lower.includes("maximum") ||
-    lower.includes("max") ||
-    lower.includes("limit") ||
-    lower.includes("exceed") ||
-    lower.includes("الحد الأقصى")
-  ) {
-    return { reason: "max_quantity", message: msg || undefined };
+    return { reason: "out_of_stock", message: rawMsg || undefined };
   }
   if (lower.includes("not found") || lower.includes("not in cart")) {
-    return { reason: "not_in_cart", message: msg || undefined };
+    return { reason: "not_in_cart", message: rawMsg || undefined };
   }
-  return { reason: "store_error", message: msg || undefined };
+  return { reason: "store_error", message: rawMsg || undefined };
 }
 
 interface NormalizedCartItem {
@@ -613,16 +643,47 @@ export async function POST(request: Request) {
       }
 
       case "update_cart_quantity": {
-        const newQuantity = Math.max(1, Math.min(10, Number(payload.quantity) || 1));
         const { rawCartItems } = await fetchActiveCartAndFavourites(session);
-        const matched = findMatchingCartItem(rawCartItems, payload);
+        let matched = findMatchingCartItem(rawCartItems, payload);
+
+        if (!matched) {
+          const resolved = await resolveOfferingForProduct(session, payload);
+          if (resolved.offeringId) {
+            const targetOff = resolved.offeringId.toLowerCase();
+            matched = rawCartItems.find(
+              (item) => String(item.offering_id || "").toLowerCase() === targetOff,
+            );
+          }
+        }
 
         if (!matched || typeof matched.offering_id !== "string") {
+          console.log("[B.TECH RPC] update_cart_quantity not_in_cart:", {
+            payload,
+            cartCount: rawCartItems.length,
+          });
           return makeJsonResponse(
             { ok: false, reason: "not_in_cart" },
             freshSetCookie,
           );
         }
+
+        const currentQty = Math.max(1, Number(matched.quantity) || 1);
+        const hasExplicitQty =
+          payload.quantity !== undefined &&
+          payload.quantity !== null &&
+          payload.quantity !== "" &&
+          Number.isFinite(Number(payload.quantity));
+        const hasChange =
+          payload.change !== undefined &&
+          payload.change !== null &&
+          Number.isFinite(Number(payload.change));
+
+        const rawTargetQty = hasExplicitQty
+          ? Number(payload.quantity)
+          : hasChange
+            ? currentQty + Number(payload.change)
+            : currentQty;
+        const newQuantity = Math.max(0, Math.min(10, Math.round(rawTargetQty)));
 
         const updRes = await btechApiFetch("/blink/api/v4/carts/update", session, {
           method: "PUT",
@@ -633,6 +694,12 @@ export async function POST(request: Request) {
 
         if (!updRes.ok) {
           const err = classifyCartError(updRes.status, updRes.data);
+          console.log("[B.TECH RPC] update_cart_quantity rejected:", {
+            offering_id: matched.offering_id,
+            newQuantity,
+            status: updRes.status,
+            err,
+          });
           return makeJsonResponse({ ok: false, ...err }, freshSetCookie);
         }
 
@@ -645,7 +712,17 @@ export async function POST(request: Request) {
 
       case "remove_from_cart": {
         const { rawCartItems } = await fetchActiveCartAndFavourites(session);
-        const matched = findMatchingCartItem(rawCartItems, payload);
+        let matched = findMatchingCartItem(rawCartItems, payload);
+
+        if (!matched) {
+          const resolved = await resolveOfferingForProduct(session, payload);
+          if (resolved.offeringId) {
+            const targetOff = resolved.offeringId.toLowerCase();
+            matched = rawCartItems.find(
+              (item) => String(item.offering_id || "").toLowerCase() === targetOff,
+            );
+          }
+        }
 
         if (matched && typeof matched.offering_id === "string") {
           const delRes = await btechApiFetch("/blink/api/v4/carts/update", session, {
