@@ -46,6 +46,24 @@ const nextConfig: NextConfig = {
         ],
       },
       {
+        source: "/page-automation.js",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
+        ],
+      },
+      {
+        source: "/embed-popup.js",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "no-cache, no-store, must-revalidate",
+          },
+        ],
+      },
+      {
         source: "/lk-logo.svg",
         headers: [
           {

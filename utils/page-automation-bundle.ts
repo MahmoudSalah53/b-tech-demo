@@ -93,11 +93,18 @@ async function executeAction(
         const rpcResult = (await res.json()) as Record<string, unknown>;
 
         const win = window as unknown as {
-          __btechRefreshStore?: () => void;
+          __btechRefreshStore?: (hint?: { totalQuantity?: number }) => void;
           __btechSetLocation?: (
             region: { id: number; nameEn: string; nameAr: string },
             district: { id: number; nameEn: string; nameAr: string } | null,
           ) => boolean;
+        };
+
+        const computeCartQty = (cartObj: unknown): number | undefined => {
+          if (!cartObj || typeof cartObj !== "object") return undefined;
+          const items = (cartObj as { items?: Array<{ quantity?: number }> }).items;
+          if (!Array.isArray(items)) return undefined;
+          return items.reduce((sum, it) => sum + (Number(it?.quantity) || 0), 0);
         };
 
         if (
@@ -108,7 +115,10 @@ async function executeAction(
             rpcAction === "add_to_favourites" ||
             rpcAction === "remove_from_favourites")
         ) {
-          win.__btechRefreshStore?.();
+          const totalQuantity = computeCartQty(rpcResult.cart);
+          win.__btechRefreshStore?.(
+            typeof totalQuantity === "number" ? { totalQuantity } : undefined,
+          );
         } else if (rpcAction === "get_cart" && Array.isArray(rpcResult.items)) {
           // Self-heal UI if backend cart count differs from the live header badge
           try {
@@ -122,7 +132,7 @@ async function executeAction(
                 ?.querySelector('[data-testid="cart-trigger"]')
                 ?.textContent?.replace(/[^0-9]/g, "") || "0";
             if (Number(badgeText) !== totalQty) {
-              win.__btechRefreshStore?.();
+              win.__btechRefreshStore?.({ totalQuantity: totalQty });
             }
           } catch {
             // ignore

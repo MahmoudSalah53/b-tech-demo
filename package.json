@@ -11,7 +11,7 @@
     "dev": "next dev --turbopack",
     "build-embed-popup-script": "webpack",
     "build-embed-popup-script:large": "webpack",
-    "build": "next build && pnpm build-embed-popup-script",
+    "build": "pnpm build-embed-popup-script && next build",
     "start": "next start",
     "lint": "next lint",
     "format": "prettier --write .",

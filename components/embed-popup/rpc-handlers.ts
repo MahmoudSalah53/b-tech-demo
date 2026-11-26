@@ -16,7 +16,7 @@ declare global {
     ) => Promise<Record<string, unknown>>;
     __btechShowProducts?: (payload: Record<string, unknown>) => boolean;
     __btechOpenCart?: () => boolean;
-    __btechRefreshStore?: () => void;
+    __btechRefreshStore?: (hint?: { totalQuantity?: number }) => void;
     __btechSetLocation?: (
       region: { id: number; nameEn: string; nameAr: string },
       district: { id: number; nameEn: string; nameAr: string } | null,
@@ -129,7 +129,15 @@ async function callBtechRpcServer(
       action === "add_to_favourites" ||
       action === "remove_from_favourites")
   ) {
-    window.__btechRefreshStore?.();
+    const cartItems = (data.cart as { items?: Array<{ quantity?: number }> } | undefined)?.items;
+    const totalQuantity = Array.isArray(cartItems)
+      ? cartItems.reduce((sum, it) => sum + (Number(it?.quantity) || 0), 0)
+      : undefined;
+    const hint = typeof totalQuantity === "number" ? { totalQuantity } : undefined;
+    window.__btechRefreshStore?.(hint);
+    if (window.parent && window.parent !== window) {
+      window.parent.postMessage({ type: "btech-refresh-store", hint }, "*");
+    }
   }
 
   if (action === "set_location" && data.ok === true && typeof window !== "undefined") {

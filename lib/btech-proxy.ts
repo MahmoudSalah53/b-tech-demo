@@ -977,7 +977,7 @@ export function buildHostShellHtml(
           window.__btechCloseProducts();
         }
         if (typeof window.__btechRefreshStore === "function") {
-          window.__btechRefreshStore();
+          window.__btechRefreshStore({ forceActiveCartRefetch: true });
         }
         try {
           var frameDoc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
@@ -985,11 +985,6 @@ export function buildHostShellHtml(
             var cartBtn = frameDoc.querySelector('[data-testid="cart-trigger"]');
             if (cartBtn && typeof cartBtn.click === "function") {
               cartBtn.click();
-              setTimeout(function () {
-                if (typeof window.__btechRefreshStore === "function") {
-                  window.__btechRefreshStore();
-                }
-              }, 150);
               return true;
             }
           }
@@ -998,23 +993,14 @@ export function buildHostShellHtml(
         return window.__btechLiveNavigate("/" + activeLang + "?cart=open", false);
       };
 
-      window.__btechRefreshStore = function () {
+      window.__btechRefreshStore = function (hint) {
         try {
           if (frame && frame.contentWindow) {
-            var refreshed = false;
             if (typeof frame.contentWindow.__btechRefreshStore === "function") {
-              refreshed = Boolean(frame.contentWindow.__btechRefreshStore());
+              return Boolean(frame.contentWindow.__btechRefreshStore(hint));
             }
-            frame.contentWindow.postMessage({ type: "btech-refresh-store" }, "*");
-            // Second pass shortly after in case a drawer or PDP query just mounted
-            setTimeout(function () {
-              try {
-                if (frame && frame.contentWindow && typeof frame.contentWindow.__btechRefreshStore === "function") {
-                  frame.contentWindow.__btechRefreshStore();
-                }
-              } catch (e) {}
-            }, 350);
-            if (refreshed) return true;
+            frame.contentWindow.postMessage({ type: "btech-refresh-store", hint: hint || null }, "*");
+            return true;
           }
         } catch (e) {}
         return false;
@@ -1172,6 +1158,12 @@ export function buildHostShellHtml(
         if (event.data.type === "btech-demo-checkout-blocked") {
           window.__showEraCodaCheckoutModal(event.data.lang);
         }
+
+        if (event.data.type === "btech-refresh-store") {
+          if (typeof window.__btechRefreshStore === "function") {
+            window.__btechRefreshStore(event.data.hint || null);
+          }
+        }
       });
 
       window.addEventListener("popstate", function () {
@@ -1196,7 +1188,7 @@ export function buildHostShellHtml(
     (function () {
       if (!window.__epTabAuthorized) return;
       var s = document.createElement("script");
-      s.src = "/page-automation.js";
+      s.src = "/page-automation.js?v=2";
       s.setAttribute("data-lk-sandbox-id", window.location.origin);
       document.body.appendChild(s);
     })();
@@ -1649,66 +1641,113 @@ function transformBtechHtml(html: string, locale: "ar" | "en"): string {
       return cachedQueryClients;
     }
 
-    var CART_AND_WISHLIST_KEYS = [
-      ["cart"],
-      ["cart-items-count"],
-      ["offering-count"],
-      ["wishlist"],
-      ["mylo-installments"],
-    ];
+    var verifyRefetchTimer = null;
 
-    window.__btechRefreshStore = function () {
+    window.__btechRefreshStore = function (hint) {
       try {
         var clients = cachedQueryClients.length > 0 ? cachedQueryClients : discoverQueryClients();
         if (!clients || clients.length === 0) {
           clients = discoverQueryClients();
         }
-        if (clients && clients.length > 0) {
-          for (var i = 0; i < clients.length; i++) {
-            var qc = clients[i];
-            for (var j = 0; j < CART_AND_WISHLIST_KEYS.length; j++) {
-              var qk = CART_AND_WISHLIST_KEYS[j];
-              try {
-                qc.invalidateQueries({ queryKey: qk, refetchType: "all" });
-                qc.refetchQueries({ queryKey: qk, type: "all" });
-              } catch (e) {}
-            }
-            // Also invalidate any other active cart/offering/wishlist/order-summary query keys
+        if (!clients || clients.length === 0) return false;
+
+        var info = hint && typeof hint === "object" ? hint : {};
+        var hasTotalQty = typeof info.totalQuantity === "number" && isFinite(info.totalQuantity);
+        var isDrawerOpen = Boolean(document.querySelector('[data-testid="cart-drawer"]'));
+
+        for (var i = 0; i < clients.length; i++) {
+          var qc = clients[i];
+
+          // 1. Immediately set exact badge count in React Query cache (0ms UI update, zero replica race)
+          if (hasTotalQty) {
             try {
-              var allQueries = qc.getQueryCache().getAll() || [];
-              for (var q = 0; q < allQueries.length; q++) {
-                var query = allQueries[q];
-                var keyStr = JSON.stringify(query && query.queryKey ? query.queryKey : "").toLowerCase();
-                if (
-                  keyStr.indexOf("cart") !== -1 ||
-                  keyStr.indexOf("offering") !== -1 ||
-                  keyStr.indexOf("wishlist") !== -1 ||
-                  keyStr.indexOf("order-summary") !== -1
-                ) {
-                  qc.invalidateQueries({ queryKey: query.queryKey, refetchType: "all" });
-                  qc.refetchQueries({ queryKey: query.queryKey, type: "all" });
-                }
+              qc.cancelQueries && qc.cancelQueries({ queryKey: ["cart-items-count"] });
+              if (typeof qc.setQueriesData === "function") {
+                qc.setQueriesData({ queryKey: ["cart-items-count"] }, { total_quantity: info.totalQuantity });
+              }
+              if (typeof qc.setQueryData === "function") {
+                qc.setQueryData(["cart-items-count"], { total_quantity: info.totalQuantity });
               }
             } catch (e) {}
           }
-          return true;
+
+          // 2. Handle ["cart"] cleanly for both closed and open Cart Drawer:
+          //    - When Cart Drawer is CLOSED: remove cached ["cart"] so reopening ALWAYS fetches fresh data (never stale removed items!)
+          //    - When Cart Drawer is OPEN: immediately clear items if totalQuantity===0, and trigger ONE clean active refetch!
+          try {
+            if (!isDrawerOpen) {
+              if (typeof qc.removeQueries === "function") {
+                qc.removeQueries({ queryKey: ["cart"] });
+              } else {
+                qc.invalidateQueries({ queryKey: ["cart"], refetchType: "all" });
+              }
+            } else {
+              if (hasTotalQty && info.totalQuantity === 0) {
+                var clearCartFn = function (oldCart) {
+                  if (!oldCart || typeof oldCart !== "object") return oldCart;
+                  return Object.assign({}, oldCart, {
+                    items: [],
+                    price: Object.assign({}, oldCart.price || {}, { subtotal: "0" }),
+                  });
+                };
+                if (typeof qc.setQueriesData === "function") {
+                  qc.setQueriesData({ queryKey: ["cart"] }, clearCartFn);
+                } else if (typeof qc.setQueryData === "function") {
+                  qc.setQueryData(["cart"], clearCartFn);
+                }
+              }
+              qc.invalidateQueries({ queryKey: ["cart"], refetchType: "active" });
+            }
+          } catch (e) {}
+
+          // 3. Refresh active PDP offering-count & wishlist queries once
+          try {
+            qc.invalidateQueries({ queryKey: ["offering-count"], refetchType: "active" });
+            qc.invalidateQueries({ queryKey: ["wishlist"], refetchType: "active" });
+            if (!hasTotalQty) {
+              qc.invalidateQueries({ queryKey: ["cart-items-count"], refetchType: "active" });
+            }
+          } catch (e) {}
         }
+
+        // 4. Single debounced server verification refetch after 650ms (lets write propagate cleanly, never clobbers authoritative totalQuantity)
+        if (verifyRefetchTimer) clearTimeout(verifyRefetchTimer);
+        verifyRefetchTimer = setTimeout(function () {
+          verifyRefetchTimer = null;
+          var activeClients = cachedQueryClients.length > 0 ? cachedQueryClients : discoverQueryClients();
+          var drawerNowOpen = Boolean(document.querySelector('[data-testid="cart-drawer"]'));
+          for (var c = 0; c < activeClients.length; c++) {
+            var qClient = activeClients[c];
+            try {
+              if (!hasTotalQty) {
+                qClient.invalidateQueries({ queryKey: ["cart-items-count"], refetchType: "active" });
+              }
+              if (drawerNowOpen) {
+                qClient.invalidateQueries({ queryKey: ["cart"], refetchType: "active" });
+              } else if (typeof qClient.removeQueries === "function") {
+                qClient.removeQueries({ queryKey: ["cart"] });
+              }
+            } catch (e) {}
+          }
+        }, 650);
+
+        return true;
       } catch (e) {}
       return false;
     };
 
     window.addEventListener("message", function (ev) {
       if (ev.data && ev.data.type === "btech-refresh-store") {
-        window.__btechRefreshStore();
+        window.__btechRefreshStore(ev.data.hint || null);
       }
     });
 
     // Fallback: if this page is ever rendered at top-level directly, ensure Voice Agent is injected
     if (window.self === window.top) {
       window.addEventListener("DOMContentLoaded", function () {
-        if (!document.querySelector('script[src="/page-automation.js"]')) {
+        if (!document.querySelector('script[src^="/page-automation.js"]')) {
           var s = document.createElement("script");
-          s.src = "/page-automation.js";
+          s.src = "/page-automation.js?v=2";
           s.setAttribute("data-lk-sandbox-id", window.location.origin);
           document.body.appendChild(s);
         }
@@ -1722,12 +1761,18 @@ function transformBtechHtml(html: string, locale: "ar" | "en"): string {
         var target = e.target;
         if (!target || typeof target.closest !== "function") return;
 
-        // A0. Whenever user manually clicks the header Cart button, force-refresh React Query cart cache too
+        // A0. Whenever user manually clicks the header Cart button, make sure open Cart Drawer revalidates cleanly
         var cartTrigger = target.closest('[data-testid="cart-trigger"]');
-        if (cartTrigger && typeof window.__btechRefreshStore === "function") {
+        if (cartTrigger) {
           setTimeout(function () {
-            window.__btechRefreshStore();
-          }, 40);
+            if (!document.querySelector('[data-testid="cart-drawer"]')) return;
+            var clients = cachedQueryClients.length > 0 ? cachedQueryClients : discoverQueryClients();
+            for (var ci = 0; ci < clients.length; ci++) {
+              try {
+                clients[ci].invalidateQueries({ queryKey: ["cart"], refetchType: "active" });
+              } catch (err) {}
+            }
+          }, 150);
         }
 
         // A. Intercept any Checkout button or link before B.TECH login/checkout handles it
