@@ -1,7 +1,7 @@
 import { useEffect } from "react";
-import { Room, RoomEvent } from "livekit-client";
+import { Room, type RpcInvocationData } from "livekit-client";
 
-type RpcHandler = (data: { payload?: string | unknown }) => Promise<string>;
+type RpcHandler = (data: RpcInvocationData) => Promise<string>;
 
 interface UseRpcMethodOptions {
   room: Room;
@@ -12,8 +12,9 @@ interface UseRpcMethodOptions {
 }
 
 /**
- * Generic hook to register an RPC method on the room's local participant.
- * Handles connection state, popup state, and automatic re-registration on reconnect.
+ * Registers a LiveKit RPC method on the Room via `room.registerRpcMethod`.
+ * Registers immediately (before `room.connect()` completes) so there is zero race
+ * window when the agent joins, and unregisters cleanly on cleanup.
  */
 export function useRpcMethod({
   room,
@@ -24,50 +25,24 @@ export function useRpcMethod({
 }: UseRpcMethodOptions) {
   useEffect(() => {
     if (!popupOpen) {
-      console.log(`${logPrefix} Popup not open, skipping registration`);
       return;
     }
 
-    const registerRpc = () => {
-      if (room.state !== "connected") {
-        console.log(
-          `${logPrefix} Room not connected (state: ${room.state}), cannot register`
-        );
-        return;
-      }
+    try {
+      room.unregisterRpcMethod(methodName);
+    } catch {
+      // ignore if not registered yet
+    }
 
-      if (!room.localParticipant) {
-        console.log(
-          `${logPrefix} Local participant not available, cannot register`
-        );
-        return;
-      }
+    room.registerRpcMethod(methodName, handler);
+    console.log(`${logPrefix} ✅ Registered LiveKit RPC "${methodName}"`);
 
-      console.log(`${logPrefix} Registering ${methodName} RPC method...`);
-
-      room.localParticipant.registerRpcMethod(methodName, handler);
-
-      console.log(
-        `${logPrefix} ✅ RPC method "${methodName}" registered successfully`
-      );
-    };
-
-    // Try to register immediately if room is already connected
-    registerRpc();
-
-    // Listen for connection state changes to register when room connects
-    const handleConnected = () => {
-      console.log(
-        `${logPrefix} Room connected, attempting to register RPC method...`
-      );
-      registerRpc();
-    };
-
-    room.on(RoomEvent.Connected, handleConnected);
-
-    // Cleanup
     return () => {
-      room.off(RoomEvent.Connected, handleConnected);
+      try {
+        room.unregisterRpcMethod(methodName);
+      } catch {
+        // ignore cleanup errors
+      }
     };
   }, [room, popupOpen, methodName, handler, logPrefix]);
 }

@@ -352,6 +352,252 @@ export function buildHostShellHtml(
       background: rgba(255, 255, 255, 0.1);
       color: #ffffff;
     }
+    /* AI Voice Assistant show_products overlay (grid + side-by-side compare) */
+    #eracoda-products-overlay {
+      position: fixed;
+      inset: 0;
+      top: var(--ep-bar-h);
+      z-index: 2147483645;
+      display: none;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(15, 23, 42, 0.56);
+      backdrop-filter: blur(4px);
+      -webkit-backdrop-filter: blur(4px);
+      font-family: system-ui, -apple-system, "Segoe UI", Tahoma, Roboto, sans-serif;
+      box-sizing: border-box;
+    }
+    #eracoda-products-overlay.open {
+      display: flex;
+    }
+    #eracoda-products-panel {
+      width: 100%;
+      max-width: 1080px;
+      max-height: calc(100vh - var(--ep-bar-h) - 44px);
+      background: #ffffff;
+      border-radius: 18px;
+      box-shadow: 0 24px 64px rgba(15, 23, 42, 0.35);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      color: #0f172a;
+    }
+    .ep-prod-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 16px 20px;
+      border-bottom: 1px solid #e2e8f0;
+      background: #f8fafc;
+    }
+    .ep-prod-title-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .ep-prod-badge {
+      background: #ff6a00;
+      color: #ffffff;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 999px;
+      flex: 0 0 auto;
+    }
+    .ep-prod-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      color: #0f172a;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .ep-prod-close {
+      width: 34px;
+      height: 34px;
+      border: 0;
+      border-radius: 999px;
+      background: #e2e8f0;
+      color: #334155;
+      font-size: 20px;
+      line-height: 1;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex: 0 0 auto;
+    }
+    .ep-prod-close:hover {
+      background: #cbd5e1;
+      color: #0f172a;
+    }
+    .ep-prod-body {
+      padding: 18px 20px 24px;
+      overflow-y: auto;
+      flex: 1 1 auto;
+    }
+    .ep-prod-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+      gap: 14px;
+    }
+    .ep-prod-card {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
+      padding: 12px;
+      background: #ffffff;
+      cursor: pointer;
+      transition: transform .15s, box-shadow .15s, border-color .15s;
+      text-align: start;
+    }
+    .ep-prod-card:hover {
+      transform: translateY(-2px);
+      border-color: #ff6a00;
+      box-shadow: 0 10px 24px rgba(15, 23, 42, 0.1);
+    }
+    .ep-prod-index {
+      position: absolute;
+      top: 10px;
+      inset-inline-start: 10px;
+      z-index: 2;
+      min-width: 24px;
+      height: 24px;
+      padding: 0 6px;
+      border-radius: 999px;
+      background: #0f172a;
+      color: #ffffff;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ep-prod-img-wrap {
+      position: relative;
+      width: 100%;
+      height: 155px;
+      border-radius: 10px;
+      background: #f8fafc;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      margin-bottom: 10px;
+    }
+    .ep-prod-img-wrap img {
+      max-width: 90%;
+      max-height: 90%;
+      object-fit: contain;
+    }
+    .ep-prod-pills {
+      position: absolute;
+      top: 8px;
+      inset-inline-end: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      align-items: flex-end;
+    }
+    .ep-pill {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .ep-pill-disc { background: #dc2626; color: #ffffff; }
+    .ep-pill-best { background: #fef3c7; color: #92400e; }
+    .ep-pill-oos { background: #f1f5f9; color: #64748b; }
+    .ep-prod-brand {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: #64748b;
+      margin-bottom: 4px;
+    }
+    .ep-prod-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #0f172a;
+      line-height: 1.45;
+      margin-bottom: 8px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .ep-prod-price-row {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin-top: auto;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+    .ep-prod-price {
+      font-size: 16px;
+      font-weight: 800;
+      color: #0f172a;
+    }
+    .ep-prod-base {
+      font-size: 12px;
+      color: #94a3b8;
+      text-decoration: line-through;
+    }
+    .ep-prod-attrs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+    .ep-attr-chip {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: #f1f5f9;
+      color: #475569;
+    }
+    .ep-compare-wrap {
+      overflow-x: auto;
+    }
+    .ep-compare-table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 520px;
+    }
+    .ep-compare-table th,
+    .ep-compare-table td {
+      border: 1px solid #e2e8f0;
+      padding: 10px 12px;
+      vertical-align: top;
+      font-size: 13px;
+    }
+    .ep-compare-table th {
+      background: #f8fafc;
+      font-weight: 700;
+      color: #334155;
+      width: 150px;
+      text-align: start;
+    }
+    .ep-compare-btn {
+      margin-top: 8px;
+      width: 100%;
+      height: 36px;
+      border: 0;
+      border-radius: 8px;
+      background: #ff6a00;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .ep-compare-btn:hover {
+      background: #e55f00;
+    }
   </style>
 </head>
 <body>
@@ -366,6 +612,19 @@ export function buildHostShellHtml(
     src="about:blank"
     allow="fullscreen *; geolocation *; autoplay *; clipboard-write *"
   ></iframe>
+
+  <div id="eracoda-products-overlay" role="dialog" aria-modal="true" aria-labelledby="eracoda-products-title">
+    <div id="eracoda-products-panel">
+      <div class="ep-prod-header">
+        <div class="ep-prod-title-wrap">
+          <span class="ep-prod-badge" id="eracoda-products-count"></span>
+          <h2 class="ep-prod-title" id="eracoda-products-title"></h2>
+        </div>
+        <button type="button" class="ep-prod-close" id="eracoda-products-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="ep-prod-body" id="eracoda-products-body"></div>
+    </div>
+  </div>
 
   <div id="eracoda-demo-checkout-overlay" role="dialog" aria-modal="true" aria-labelledby="eracoda-demo-checkout-title">
     <div id="eracoda-demo-checkout-card">
@@ -479,8 +738,207 @@ export function buildHostShellHtml(
         });
       }
       window.addEventListener("keydown", function (ev) {
-        if (ev.key === "Escape") closeCheckoutModal();
+        if (ev.key === "Escape") {
+          closeCheckoutModal();
+          if (typeof window.__btechCloseProducts === "function") {
+            window.__btechCloseProducts();
+          }
+        }
       });
+
+      // Product results & side-by-side comparison overlay (for show_products RPC)
+      var productsOverlay = document.getElementById("eracoda-products-overlay");
+      var productsPanel = document.getElementById("eracoda-products-panel");
+      var productsTitle = document.getElementById("eracoda-products-title");
+      var productsCount = document.getElementById("eracoda-products-count");
+      var productsBody = document.getElementById("eracoda-products-body");
+      var productsClose = document.getElementById("eracoda-products-close");
+
+      function escapeHtml(str) {
+        return String(str == null ? "" : str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function pickLocalized(val, lang) {
+        if (!val) return "";
+        if (typeof val === "string") return val;
+        return val[lang] || val.ar || val.en || "";
+      }
+
+      function formatEgp(amount, lang) {
+        var num = Number(amount);
+        if (!isFinite(num)) return "";
+        var formatted = num.toLocaleString(lang === "ar" ? "en-US" : "en-US");
+        return lang === "ar" ? formatted + " ج.م" : formatted + " EGP";
+      }
+
+      window.__btechCloseProducts = function () {
+        if (productsOverlay) productsOverlay.classList.remove("open");
+      };
+
+      if (productsClose) productsClose.addEventListener("click", window.__btechCloseProducts);
+      if (productsOverlay) {
+        productsOverlay.addEventListener("click", function (ev) {
+          if (ev.target === productsOverlay) window.__btechCloseProducts();
+        });
+      }
+
+      window.__btechShowProducts = function (payload) {
+        if (!productsOverlay || !productsPanel || !productsBody) return false;
+        var data = payload && typeof payload === "object" ? payload : {};
+        var products = Array.isArray(data.products) ? data.products : [];
+        var layout = data.layout === "compare" ? "compare" : "grid";
+        var activeLang = detectLangFromPath(window.location.pathname);
+
+        productsPanel.setAttribute("dir", activeLang === "ar" ? "rtl" : "ltr");
+        if (productsTitle) {
+          productsTitle.textContent =
+            data.title ||
+            (layout === "compare"
+              ? activeLang === "ar" ? "مقارنة المنتجات" : "Product Comparison"
+              : activeLang === "ar" ? "نتائج البحث" : "Search Results");
+        }
+        if (productsCount) {
+          var totalNum = typeof data.total === "number" ? data.total : products.length;
+          productsCount.textContent =
+            activeLang === "ar" ? totalNum + " منتج" : totalNum + " items";
+        }
+
+        if (products.length === 0) {
+          productsBody.innerHTML =
+            '<div style="text-align:center;padding:36px 12px;color:#64748b;font-size:14px;">' +
+            (activeLang === "ar" ? "لا توجد منتجات مطابقة حالياً." : "No matching products found.") +
+            "</div>";
+          productsOverlay.classList.add("open");
+          return true;
+        }
+
+        if (layout === "compare") {
+          var attrKeysMap = {};
+          var attrKeys = [];
+          for (var i = 0; i < products.length; i++) {
+            var attrs = products[i] && products[i].attributes;
+            if (attrs && typeof attrs === "object") {
+              var ks = Object.keys(attrs);
+              for (var k = 0; k < ks.length; k++) {
+                if (!attrKeysMap[ks[k]]) {
+                  attrKeysMap[ks[k]] = true;
+                  attrKeys.push(ks[k]);
+                }
+              }
+            }
+          }
+
+          var html = '<div class="ep-compare-wrap"><table class="ep-compare-table"><thead><tr><th></th>';
+          for (var c = 0; c < products.length; c++) {
+            var p = products[c] || {};
+            var pName = pickLocalized(p.name, activeLang);
+            var pBrand = pickLocalized(p.brand, activeLang);
+            var pUrl = pickLocalized(p.url, activeLang) || ("/" + activeLang + "/p/" + (p.id || p.productId || ""));
+            var thumb = p.thumbnail || "";
+            html +=
+              '<td style="min-width:190px;">' +
+              '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">' +
+              '<span style="background:#0f172a;color:#fff;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;">#' + (c + 1) + "</span>" +
+              (p.inStock === false
+                ? '<span class="ep-pill ep-pill-oos">' + (activeLang === "ar" ? "غير متوفر" : "Out of stock") + "</span>"
+                : "") +
+              "</div>" +
+              (thumb ? '<div class="ep-prod-img-wrap" style="height:120px;"><img src="' + escapeHtml(thumb) + '" alt="' + escapeHtml(pName) + '" /></div>' : "") +
+              '<div class="ep-prod-brand">' + escapeHtml(pBrand) + "</div>" +
+              '<div class="ep-prod-name">' + escapeHtml(pName) + "</div>" +
+              '<button type="button" class="ep-compare-btn" data-ep-open-url="' + escapeHtml(pUrl) + '">' +
+              (activeLang === "ar" ? "عرض المنتج" : "View Product") +
+              "</button></td>";
+          }
+          html += "</tr></thead><tbody>";
+
+          // Price row
+          html += "<tr><th>" + (activeLang === "ar" ? "السعر" : "Price") + "</th>";
+          for (var c2 = 0; c2 < products.length; c2++) {
+            var pr = (products[c2] && products[c2].price) || {};
+            var finalStr = formatEgp(pr.final, activeLang);
+            var baseStr = pr.base && pr.base > pr.final ? formatEgp(pr.base, activeLang) : "";
+            html +=
+              '<td><div class="ep-prod-price">' + escapeHtml(finalStr) + "</div>" +
+              (baseStr ? '<div class="ep-prod-base">' + escapeHtml(baseStr) + "</div>" : "") +
+              "</td>";
+          }
+          html += "</tr>";
+
+          // Attribute rows
+          for (var a = 0; a < attrKeys.length; a++) {
+            var aKey = attrKeys[a];
+            html += "<tr><th>" + escapeHtml(aKey) + "</th>";
+            for (var c3 = 0; c3 < products.length; c3++) {
+              var aVal = products[c3] && products[c3].attributes ? products[c3].attributes[aKey] : "—";
+              html += "<td>" + escapeHtml(aVal || "—") + "</td>";
+            }
+            html += "</tr>";
+          }
+          html += "</tbody></table></div>";
+          productsBody.innerHTML = html;
+        } else {
+          var gridHtml = '<div class="ep-prod-grid">';
+          for (var g = 0; g < products.length; g++) {
+            var item = products[g] || {};
+            var name = pickLocalized(item.name, activeLang);
+            var brand = pickLocalized(item.brand, activeLang);
+            var url = pickLocalized(item.url, activeLang) || ("/" + activeLang + "/p/" + (item.id || item.productId || ""));
+            var priceObj = item.price || {};
+            var disc = Number(priceObj.discountPercent) || 0;
+            var finalTxt = formatEgp(priceObj.final, activeLang);
+            var baseTxt = priceObj.base && priceObj.base > priceObj.final ? formatEgp(priceObj.base, activeLang) : "";
+            var attrsObj = item.attributes && typeof item.attributes === "object" ? item.attributes : {};
+            var attrEntries = Object.entries(attrsObj).slice(0, 3);
+
+            gridHtml +=
+              '<div class="ep-prod-card" role="button" tabindex="0" data-ep-open-url="' + escapeHtml(url) + '">' +
+              '<span class="ep-prod-index">' + (g + 1) + "</span>" +
+              '<div class="ep-prod-img-wrap">' +
+              (item.thumbnail ? '<img src="' + escapeHtml(item.thumbnail) + '" alt="' + escapeHtml(name) + '" loading="lazy" />' : "") +
+              '<div class="ep-prod-pills">' +
+              (disc > 0 ? '<span class="ep-pill ep-pill-disc">-' + disc + "%</span>" : "") +
+              (item.isBestSeller ? '<span class="ep-pill ep-pill-best">' + (activeLang === "ar" ? "الأكثر مبيعاً" : "Best Seller") + "</span>" : "") +
+              (item.inStock === false ? '<span class="ep-pill ep-pill-oos">' + (activeLang === "ar" ? "غير متوفر" : "Out of stock") + "</span>" : "") +
+              "</div></div>" +
+              '<div class="ep-prod-brand">' + escapeHtml(brand) + "</div>" +
+              '<div class="ep-prod-name">' + escapeHtml(name) + "</div>" +
+              '<div class="ep-prod-price-row">' +
+              '<span class="ep-prod-price">' + escapeHtml(finalTxt) + "</span>" +
+              (baseTxt ? '<span class="ep-prod-base">' + escapeHtml(baseTxt) + "</span>" : "") +
+              "</div>" +
+              (attrEntries.length
+                ? '<div class="ep-prod-attrs">' +
+                  attrEntries.map(function (kv) {
+                    return '<span class="ep-attr-chip">' + escapeHtml(kv[1]) + "</span>";
+                  }).join("") +
+                  "</div>"
+                : "") +
+              "</div>";
+          }
+          gridHtml += "</div>";
+          productsBody.innerHTML = gridHtml;
+        }
+
+        // Bind card/button clicks to navigate live B.TECH iframe and close overlay
+        var openTargets = productsBody.querySelectorAll("[data-ep-open-url]");
+        for (var t = 0; t < openTargets.length; t++) {
+          openTargets[t].addEventListener("click", function () {
+            var targetUrl = this.getAttribute("data-ep-open-url");
+            window.__btechCloseProducts();
+            if (targetUrl && typeof window.__btechLiveNavigate === "function") {
+              window.__btechLiveNavigate(targetUrl);
+            }
+          });
+        }
+
+        productsOverlay.classList.add("open");
+        return true;
+      };
       if (${showCheckoutNoticeOnLoad ? "true" : "false"}) {
         setTimeout(function () {
           window.__showEraCodaCheckoutModal(${JSON.stringify(locale)});
@@ -514,8 +972,71 @@ export function buildHostShellHtml(
       window.__btechCurrentUrl =
         "https://btech.com" + window.location.pathname + window.location.search + window.location.hash;
 
+      window.__btechOpenCart = function () {
+        if (typeof window.__btechCloseProducts === "function") {
+          window.__btechCloseProducts();
+        }
+        try {
+          var frameDoc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
+          if (frameDoc) {
+            var cartBtn = frameDoc.querySelector('[data-testid="cart-trigger"]');
+            if (cartBtn && typeof cartBtn.click === "function") {
+              cartBtn.click();
+              return true;
+            }
+          }
+        } catch (e) {}
+        var activeLang = detectLangFromPath(window.location.pathname);
+        return window.__btechLiveNavigate("/" + activeLang + "?cart=open", false);
+      };
+
+      window.__btechRefreshStore = function () {
+        try {
+          if (frame && frame.contentWindow) {
+            frame.contentWindow.dispatchEvent(new Event("focus"));
+            if (frame.contentDocument) {
+              frame.contentDocument.dispatchEvent(new Event("visibilitychange"));
+            }
+          }
+        } catch (e) {}
+      };
+
+      window.__btechSetLocation = function (region, district) {
+        try {
+          var activeLang = detectLangFromPath(window.location.pathname);
+          var storage = (frame && frame.contentWindow && frame.contentWindow.localStorage) || window.localStorage;
+          var raw = storage.getItem("user");
+          var parsed = raw ? JSON.parse(raw) : { state: { user: { id: "", firstName: "", lastName: "", mobileNumber: "", region: { id: 31, name: "Cairo" }, district: null, isGuest: true }, hasChangedLocation: false }, version: 0 };
+          if (!parsed.state) parsed.state = {};
+          if (!parsed.state.user) parsed.state.user = { id: "", firstName: "", lastName: "", mobileNumber: "", isGuest: true };
+          var regionName = activeLang === "ar" ? (region.nameAr || region.nameEn) : (region.nameEn || region.nameAr);
+          parsed.state.user.region = { id: Number(region.id), name: regionName };
+          if (district && district.id) {
+            var distName = activeLang === "ar" ? (district.nameAr || district.nameEn) : (district.nameEn || district.nameAr);
+            parsed.state.user.district = { id: Number(district.id), name: distName };
+          } else {
+            parsed.state.user.district = null;
+          }
+          parsed.state.hasChangedLocation = true;
+          storage.setItem("user", JSON.stringify(parsed));
+
+          // Reload the live frame cleanly at the current route so B.TECH's header pin & delivery dates refresh
+          if (frame) {
+            frame.src = toFrameUrl(window.location.pathname, window.location.search, window.location.hash);
+          }
+          return true;
+        } catch (err) {
+          console.error("[B.TECH Live Proxy] setLocation error:", err);
+          return false;
+        }
+      };
+
       window.__btechLiveNavigate = function (rawUrl, forceReload) {
         try {
+          if (typeof window.__btechCloseProducts === "function") {
+            window.__btechCloseProducts();
+          }
+
           var parsed = new URL(rawUrl, window.location.origin);
 
           var isBtechHost =
@@ -539,6 +1060,15 @@ export function buildHostShellHtml(
 
           var targetLang = detectLangFromPath(targetPath);
           var currentLang = detectLangFromPath(window.location.pathname);
+
+          // Normalize AI conventional paths to B.TECH's real routes
+          if (/^\\/(?:en|ar)\\/search(?:\\/|$)/i.test(targetPath)) {
+            targetPath = "/" + targetLang + "/s";
+          } else if (/^\\/(?:en|ar)\\/wishlist(?:\\/|$)/i.test(targetPath)) {
+            targetPath = "/" + targetLang + "/account/wishlist";
+          } else if (/^\\/(?:en|ar)\\/cart(?:\\/|$)/i.test(targetPath)) {
+            return window.__btechOpenCart();
+          }
 
           if (isCheckoutPath(targetPath)) {
             window.__showEraCodaCheckoutModal(targetLang);

@@ -48,9 +48,11 @@ export async function POST(req: Request) {
 
     // Parse agent configuration from request body
     const body = await req.json();
-    const agentName: string = body?.room_config?.agents?.[0]?.agent_name;
+    const agentName: string | undefined = body?.room_config?.agents?.[0]?.agent_name;
     const existingRoomName: string | undefined = body?.room_name;
     const serializerVersion: string | undefined = body?.serializer_version;
+    const voice: string | undefined =
+      body?.voice === "male" || body?.voice === "female" ? body.voice : undefined;
 
     // Generate participant token
     const participantName = "user";
@@ -86,6 +88,7 @@ export async function POST(req: Request) {
         name: participantName,
         attributes: {
           ...(serializerVersion && { serializer_version: serializerVersion }),
+          ...(voice && { voice }),
         },
         metadata: serializerVersion ?? "node",
       },

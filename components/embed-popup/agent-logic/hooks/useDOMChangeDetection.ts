@@ -94,49 +94,29 @@ export function useDOMChangeDetection({
     const isIframeMode = typeof window !== "undefined" && window.__iframeMode;
     if (!isIframeMode) return;
 
-    const computeHash = (domData: unknown) => {
+    const computePageSignature = (domData: unknown) => {
       if (!domData || typeof domData !== "object") return "";
       const data = domData as {
         url?: string | null;
-        nIntr?: number;
-        interactiveElements?: unknown[];
+        title?: string | null;
       };
-      const base =
-        (data.url || "") +
-        "|" +
-        (data.nIntr || 0) +
-        "|" +
-        JSON.stringify(data.interactiveElements || []);
-      let hash = 0;
-      for (let i = 0; i < base.length; i++) {
-        hash = (hash * 31 + base.charCodeAt(i)) | 0;
-      }
-      return String(hash);
+      return `${data.url || ""}|${data.title || ""}`;
     };
 
     const handleIframeDOMUpdated = (event: Event) => {
       const customEvent = event as CustomEvent;
       const domData = customEvent.detail;
 
-      console.log(
-        "[DOM DETECTION] Iframe DOM updated:",
-        domData?.nIntr,
-        "elements, URL:",
-        domData?.url
-      );
-
-      const sig = computeHash(domData);
-      if (sig && sig === lastIframeDomHashRef.current) {
-        console.log(
-          "[DOM DETECTION] Skipping dom_elements RPC (duplicate iframe DOM signature)"
-        );
+      const sig = computePageSignature(domData);
+      if (!sig || sig === lastIframeDomHashRef.current) {
         return;
       }
       lastIframeDomHashRef.current = sig;
 
       if (room.state === "connected") {
         console.log(
-          "[DOM DETECTION] Sending dom_elements RPC after iframe DOM update"
+          "[DOM DETECTION] Page changed → sending dom_elements RPC:",
+          domData?.url,
         );
         sendDOMElementsRPC({ room, forceRefresh: false });
       }

@@ -74,6 +74,80 @@ async function executeAction(
         };
       }
 
+      case "btech_rpc": {
+        const rpcAction = String(data.rpcAction || "").trim();
+        const rpcPayload =
+          data.payload && typeof data.payload === "object"
+            ? (data.payload as Record<string, unknown>)
+            : {};
+        if (!rpcAction) {
+          return { success: false, ok: false, reason: "missing_action" };
+        }
+
+        const res = await fetch("/api/btech-rpc", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ action: rpcAction, payload: rpcPayload }),
+        });
+        const rpcResult = (await res.json()) as Record<string, unknown>;
+
+        const win = window as unknown as {
+          __btechRefreshStore?: () => void;
+          __btechSetLocation?: (
+            region: { id: number; nameEn: string; nameAr: string },
+            district: { id: number; nameEn: string; nameAr: string } | null,
+          ) => boolean;
+        };
+
+        if (
+          rpcResult.ok === true &&
+          (rpcAction === "add_to_cart" ||
+            rpcAction === "update_cart_quantity" ||
+            rpcAction === "remove_from_cart" ||
+            rpcAction === "add_to_favourites" ||
+            rpcAction === "remove_from_favourites")
+        ) {
+          win.__btechRefreshStore?.();
+        }
+
+        if (rpcAction === "set_location" && rpcResult.ok === true) {
+          const region = rpcResult.region as
+            | { id: number; nameEn: string; nameAr: string }
+            | undefined;
+          const district =
+            (rpcResult.district as
+              | { id: number; nameEn: string; nameAr: string }
+              | null
+              | undefined) ?? null;
+          if (region) {
+            win.__btechSetLocation?.(region, district);
+          }
+          return { success: true, ok: true };
+        }
+
+        return {
+          success: rpcResult.ok !== false,
+          ...rpcResult,
+        };
+      }
+
+      case "open_cart": {
+        const win = window as unknown as { __btechOpenCart?: () => boolean };
+        const ok = win.__btechOpenCart ? win.__btechOpenCart() : false;
+        return { success: ok, ok };
+      }
+
+      case "show_products": {
+        const win = window as unknown as {
+          __btechShowProducts?: (payload: Record<string, unknown>) => boolean;
+        };
+        const ok = win.__btechShowProducts
+          ? win.__btechShowProducts(data)
+          : false;
+        return { success: ok, ok };
+      }
+
       case "fill_input": {
         const success = SiteAutomation.fill_input(
           data.jsId as string,

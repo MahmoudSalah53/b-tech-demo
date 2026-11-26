@@ -18,7 +18,7 @@ declare global {
     __executeParentAction: (
       action: string,
       data: Record<string, unknown>,
-    ) => Promise<{ success: boolean; error?: string } & Record<string, unknown>>;
+    ) => Promise<Record<string, unknown>>;
     __iframeChangeCallbacks: Set<(data: unknown) => void>;
   }
 }
@@ -36,7 +36,7 @@ export default function EmbedPopupPage() {
   const pendingActionsRef = useRef<
     Map<
       string,
-      (result: { success: boolean; error?: string } & Record<string, unknown>) => void
+      (result: Record<string, unknown>) => void
     >
   >(new Map());
 

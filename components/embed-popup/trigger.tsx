@@ -1212,8 +1212,8 @@ export function Trigger({
     [room, widgetState],
   );
 
-  const assistantName = "نورة";
-  const teaseLabel = "اسأل نورة";
+  const assistantName = "نوف";
+  const teaseLabel = "اسأل نوف";
 
   let statusText = "";
   if (widgetState === "connecting") {

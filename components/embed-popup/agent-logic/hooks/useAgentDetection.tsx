@@ -7,9 +7,16 @@
  */
 
 import { useEffect, useRef } from "react";
-import { Room, RoomEvent } from "livekit-client";
+import { ParticipantKind, Room, RoomEvent } from "livekit-client";
 import { EmbedErrorDetails } from "@/lib/types";
 import { sendDOMElementsRPC } from "../../rpc-senders";
+
+function hasAgentParticipant(room: Room): boolean {
+  for (const p of room.remoteParticipants.values()) {
+    if (p.kind === ParticipantKind.AGENT || p.isAgent) return true;
+  }
+  return false;
+}
 
 interface UseAgentDetectionOptions {
   room: Room;
@@ -46,16 +53,12 @@ export function useAgentDetection({
         return;
       }
 
-      const agentParticipant = Array.from(
-        room.remoteParticipants.values(),
-      ).find((p) => p.isAgent);
-
-      if (agentParticipant) {
+      if (hasAgentParticipant(room)) {
         domRpcSent.current = true;
 
         sendTimeout = setTimeout(async () => {
           try {
-            await sendDOMElementsRPC({ room });
+            await sendDOMElementsRPC({ room, forceRefresh: false });
             console.log("[AGENT DETECTION] DOM elements RPC sent successfully");
           } catch (error) {
             console.error("[AGENT DETECTION] Error sending DOM RPC:", error);
@@ -68,7 +71,7 @@ export function useAgentDetection({
               );
             }
           }
-        }, 2000);
+        }, 300);
       } else {
         if (retryCount < maxRetries) {
           retryCount++;
@@ -109,12 +112,7 @@ export function useAgentDetection({
     const startAgentDetection = () => {
       if (room.state !== "connected") return;
 
-      const checkAgentAvailable = () => {
-        const agentParticipant = Array.from(
-          room.remoteParticipants.values(),
-        ).find((p) => p.isAgent);
-        return !!agentParticipant;
-      };
+      const checkAgentAvailable = () => hasAgentParticipant(room);
 
       const timeout = setTimeout(() => {
         if (!checkAgentAvailable()) {

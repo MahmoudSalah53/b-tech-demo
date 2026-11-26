@@ -145,7 +145,7 @@ function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
     setError,
   });
 
-  // Register RPC methods
+  // Register all B.TECH Voice Assistant LiveKit RPC methods (registered before room.connect())
   useRpcMethod({
     room,
     popupOpen,
@@ -153,6 +153,84 @@ function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
     handler: rpcHandlers.navigate,
   });
 
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "add_to_cart",
+    handler: rpcHandlers.add_to_cart,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "update_cart_quantity",
+    handler: rpcHandlers.update_cart_quantity,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "remove_from_cart",
+    handler: rpcHandlers.remove_from_cart,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "get_cart",
+    handler: rpcHandlers.get_cart,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "get_locations",
+    handler: rpcHandlers.get_locations,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "set_location",
+    handler: rpcHandlers.set_location,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "show_products",
+    handler: rpcHandlers.show_products,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "add_to_favourites",
+    handler: rpcHandlers.add_to_favourites,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "remove_from_favourites",
+    handler: rpcHandlers.remove_from_favourites,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "get_prices",
+    handler: rpcHandlers.get_prices,
+  });
+
+  useRpcMethod({
+    room,
+    popupOpen,
+    methodName: "checkout",
+    handler: rpcHandlers.checkout,
+  });
+
+  // Generic DOM automation fallbacks
   useRpcMethod({
     room,
     popupOpen,
@@ -186,97 +264,6 @@ function AgentClient({ appConfig }: EmbedFixedAgentClientProps) {
     popupOpen,
     methodName: "select_option",
     handler: rpcHandlers.select_option,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "open_mat_select",
-    handler: rpcHandlers.open_mat_select,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "select_mat_option",
-    handler: rpcHandlers.select_mat_option,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "fill_booking_form",
-    handler: rpcHandlers.fill_booking_form,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "select_stations",
-    handler: rpcHandlers.select_stations,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "set_trip_type_and_date",
-    handler: rpcHandlers.set_trip_type_and_date,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "set_passengers",
-    handler: rpcHandlers.set_passengers,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "add_to_cart",
-    handler: rpcHandlers.add_to_cart,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "add_to_favourites",
-    handler: rpcHandlers.add_to_favourites,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "get_cart",
-    handler: rpcHandlers.get_cart,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "get_favourites",
-    handler: rpcHandlers.get_favourites,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "remove_from_cart",
-    handler: rpcHandlers.remove_from_cart,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "remove_from_favourites",
-    handler: rpcHandlers.remove_from_favourites,
-  });
-
-  useRpcMethod({
-    room,
-    popupOpen,
-    methodName: "checkout",
-    handler: rpcHandlers.checkout,
   });
 
   return (
