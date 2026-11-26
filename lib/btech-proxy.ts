@@ -976,12 +976,20 @@ export function buildHostShellHtml(
         if (typeof window.__btechCloseProducts === "function") {
           window.__btechCloseProducts();
         }
+        if (typeof window.__btechRefreshStore === "function") {
+          window.__btechRefreshStore();
+        }
         try {
           var frameDoc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
           if (frameDoc) {
             var cartBtn = frameDoc.querySelector('[data-testid="cart-trigger"]');
             if (cartBtn && typeof cartBtn.click === "function") {
               cartBtn.click();
+              setTimeout(function () {
+                if (typeof window.__btechRefreshStore === "function") {
+                  window.__btechRefreshStore();
+                }
+              }, 150);
               return true;
             }
           }
@@ -993,12 +1001,23 @@ export function buildHostShellHtml(
       window.__btechRefreshStore = function () {
         try {
           if (frame && frame.contentWindow) {
-            frame.contentWindow.dispatchEvent(new Event("focus"));
-            if (frame.contentDocument) {
-              frame.contentDocument.dispatchEvent(new Event("visibilitychange"));
+            var refreshed = false;
+            if (typeof frame.contentWindow.__btechRefreshStore === "function") {
+              refreshed = Boolean(frame.contentWindow.__btechRefreshStore());
             }
+            frame.contentWindow.postMessage({ type: "btech-refresh-store" }, "*");
+            // Second pass shortly after in case a drawer or PDP query just mounted
+            setTimeout(function () {
+              try {
+                if (frame && frame.contentWindow && typeof frame.contentWindow.__btechRefreshStore === "function") {
+                  frame.contentWindow.__btechRefreshStore();
+                }
+              } catch (e) {}
+            }, 350);
+            if (refreshed) return true;
           }
         } catch (e) {}
+        return false;
       };
 
       window.__btechSetLocation = function (region, district) {
@@ -1549,6 +1568,141 @@ function transformBtechHtml(html: string, locale: "ar" | "en"): string {
     window.addEventListener("hashchange", notifyParent);
     window.addEventListener("popstate", notifyParent);
 
+    // 6b. Live TanStack QueryClient discovery & cache invalidation (syncs Cart Badge, Cart Drawer, PDP counter & Wishlist with ZERO page reload)
+    var cachedQueryClients = [];
+
+    function isQueryClientLike(obj) {
+      return (
+        obj &&
+        typeof obj === "object" &&
+        typeof obj.invalidateQueries === "function" &&
+        typeof obj.refetchQueries === "function" &&
+        typeof obj.getQueryCache === "function"
+      );
+    }
+
+    function discoverQueryClients() {
+      var found = [];
+      function addUnique(qc) {
+        if (!isQueryClientLike(qc)) return;
+        for (var i = 0; i < found.length; i++) {
+          if (found[i] === qc) return;
+        }
+        found.push(qc);
+      }
+
+      var seeds = [];
+      var selectors = [
+        '[data-testid="cart-trigger"]',
+        '[data-testid="cart-drawer"]',
+        "header",
+        "main",
+        "body",
+      ];
+      for (var s = 0; s < selectors.length; s++) {
+        var el = document.querySelector(selectors[s]);
+        if (el) seeds.push(el);
+      }
+      if (document.body && document.body.children) {
+        for (var c = 0; c < Math.min(document.body.children.length, 6); c++) {
+          seeds.push(document.body.children[c]);
+        }
+      }
+
+      for (var idx = 0; idx < seeds.length; idx++) {
+        var node = seeds[idx];
+        var keys = Object.keys(node);
+        var fiberKey = null;
+        for (var k = 0; k < keys.length; k++) {
+          if (keys[k].indexOf("__reactFiber$") === 0 || keys[k].indexOf("__reactInternalInstance$") === 0) {
+            fiberKey = keys[k];
+            break;
+          }
+        }
+        if (!fiberKey) continue;
+
+        var fiber = node[fiberKey];
+        var steps = 0;
+        while (fiber && steps < 250) {
+          steps++;
+          var props = fiber.memoizedProps;
+          if (props && typeof props === "object") {
+            if (isQueryClientLike(props.value)) addUnique(props.value);
+            if (isQueryClientLike(props.client)) addUnique(props.client);
+          }
+          var st = fiber.memoizedState;
+          var stSteps = 0;
+          while (st && stSteps < 20) {
+            stSteps++;
+            var sv = st.memoizedState;
+            if (isQueryClientLike(sv)) addUnique(sv);
+            if (sv && typeof sv === "object" && isQueryClientLike(sv.current)) addUnique(sv.current);
+            st = st.next;
+          }
+          fiber = fiber.return;
+        }
+      }
+
+      if (found.length > 0) {
+        cachedQueryClients = found;
+      }
+      return cachedQueryClients;
+    }
+
+    var CART_AND_WISHLIST_KEYS = [
+      ["cart"],
+      ["cart-items-count"],
+      ["offering-count"],
+      ["wishlist"],
+      ["mylo-installments"],
+    ];
+
+    window.__btechRefreshStore = function () {
+      try {
+        var clients = cachedQueryClients.length > 0 ? cachedQueryClients : discoverQueryClients();
+        if (!clients || clients.length === 0) {
+          clients = discoverQueryClients();
+        }
+        if (clients && clients.length > 0) {
+          for (var i = 0; i < clients.length; i++) {
+            var qc = clients[i];
+            for (var j = 0; j < CART_AND_WISHLIST_KEYS.length; j++) {
+              var qk = CART_AND_WISHLIST_KEYS[j];
+              try {
+                qc.invalidateQueries({ queryKey: qk, refetchType: "all" });
+                qc.refetchQueries({ queryKey: qk, type: "all" });
+              } catch (e) {}
+            }
+            // Also invalidate any other active cart/offering/wishlist/order-summary query keys
+            try {
+              var allQueries = qc.getQueryCache().getAll() || [];
+              for (var q = 0; q < allQueries.length; q++) {
+                var query = allQueries[q];
+                var keyStr = JSON.stringify(query && query.queryKey ? query.queryKey : "").toLowerCase();
+                if (
+                  keyStr.indexOf("cart") !== -1 ||
+                  keyStr.indexOf("offering") !== -1 ||
+                  keyStr.indexOf("wishlist") !== -1 ||
+                  keyStr.indexOf("order-summary") !== -1
+                ) {
+                  qc.invalidateQueries({ queryKey: query.queryKey, refetchType: "all" });
+                  qc.refetchQueries({ queryKey: query.queryKey, type: "all" });
+                }
+              }
+            } catch (e) {}
+          }
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    };
+
+    window.addEventListener("message", function (ev) {
+      if (ev.data && ev.data.type === "btech-refresh-store") {
+        window.__btechRefreshStore();
+      }
+    });
+
     // Fallback: if this page is ever rendered at top-level directly, ensure Voice Agent is injected
     if (window.self === window.top) {
       window.addEventListener("DOMContentLoaded", function () {
@@ -1567,6 +1721,14 @@ function transformBtechHtml(html: string, locale: "ar" | "en"): string {
       function (e) {
         var target = e.target;
         if (!target || typeof target.closest !== "function") return;
+
+        // A0. Whenever user manually clicks the header Cart button, force-refresh React Query cart cache too
+        var cartTrigger = target.closest('[data-testid="cart-trigger"]');
+        if (cartTrigger && typeof window.__btechRefreshStore === "function") {
+          setTimeout(function () {
+            window.__btechRefreshStore();
+          }, 40);
+        }
 
         // A. Intercept any Checkout button or link before B.TECH login/checkout handles it
         var clickable = target.closest("button, a, [role='button']");

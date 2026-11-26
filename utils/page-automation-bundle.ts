@@ -109,6 +109,24 @@ async function executeAction(
             rpcAction === "remove_from_favourites")
         ) {
           win.__btechRefreshStore?.();
+        } else if (rpcAction === "get_cart" && Array.isArray(rpcResult.items)) {
+          // Self-heal UI if backend cart count differs from the live header badge
+          try {
+            const totalQty = (rpcResult.items as Array<{ quantity?: number }>).reduce(
+              (sum, it) => sum + (Number(it?.quantity) || 0),
+              0,
+            );
+            const liveFrame = document.getElementById("btech-live-frame") as HTMLIFrameElement | null;
+            const badgeText =
+              liveFrame?.contentDocument
+                ?.querySelector('[data-testid="cart-trigger"]')
+                ?.textContent?.replace(/[^0-9]/g, "") || "0";
+            if (Number(badgeText) !== totalQty) {
+              win.__btechRefreshStore?.();
+            }
+          } catch {
+            // ignore
+          }
         }
 
         if (rpcAction === "set_location" && rpcResult.ok === true) {
