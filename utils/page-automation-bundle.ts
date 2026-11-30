@@ -10,6 +10,7 @@
 
 import serializerInstance, {
   DOMElementsJSON,
+  InteractiveElementNode,
 } from "./interactiveDomSerializer";
 import SiteAutomation from "./siteAutomation";
 import {
@@ -40,9 +41,220 @@ const isScriptTagMode = !!sandboxIdAttribute;
 let lastDOMSnapshot: DOMElementsJSON | null = null;
 let iframeWindow: Window | null = null;
 
-// ===== DOM Collection (using interactiveDomSerializer) =====
+// ===== Live B.TECH Iframe DOM Collection (with href + textContent for route learning) =====
+function normalizeBtechHref(rawHref: string, baseOrigin: string): string | null {
+  const trimmed = String(rawHref || "").trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith("#") ||
+    trimmed.startsWith("javascript:") ||
+    trimmed.startsWith("mailto:") ||
+    trimmed.startsWith("tel:")
+  ) {
+    return null;
+  }
+  try {
+    const parsed = new URL(trimmed, baseOrigin);
+    const host = parsed.hostname.toLowerCase();
+    const isInternal =
+      parsed.origin === baseOrigin ||
+      host === "btech.com" ||
+      host === "www.btech.com";
+    if (!isInternal) return null;
+
+    const pathname = parsed.pathname || "/";
+    if (pathname.startsWith("/_btech/") || pathname.startsWith("/_next/") || pathname.startsWith("/api/")) {
+      return null;
+    }
+
+    const sp = new URLSearchParams(parsed.search || "");
+    sp.delete("__frame");
+    // Strip per-listing offering_id from /p/ links so the assistant learns clean /p/<slug> templates
+    if (/^\/(?:ar|en)\/p\//i.test(pathname)) {
+      sp.delete("offering_id");
+    }
+    const qs = sp.toString() ? `?${sp.toString()}` : "";
+    return pathname + qs;
+  } catch {
+    return null;
+  }
+}
+
+function getElementLabel(el: HTMLElement): string {
+  const direct = (el.innerText || el.textContent || "").replace(/\s+/g, " ").trim();
+  if (direct) return direct.slice(0, 100);
+  const aria = (el.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+  if (aria) return aria.slice(0, 100);
+  const title = (el.getAttribute("title") || "").replace(/\s+/g, " ").trim();
+  if (title) return title.slice(0, 100);
+  const imgAlt = (el.querySelector("img[alt]")?.getAttribute("alt") || "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (imgAlt) return imgAlt.slice(0, 100);
+  const placeholder = ((el as HTMLInputElement).placeholder || "").replace(/\s+/g, " ").trim();
+  if (placeholder) return placeholder.slice(0, 100);
+  return "";
+}
+
+function isRenderedVisible(el: HTMLElement, view: Window): boolean {
+  if (!el.isConnected) return false;
+  if (el.getAttribute("aria-hidden") === "true") return false;
+  try {
+    const style = view.getComputedStyle(el);
+    if (style.display === "none" || style.visibility === "hidden" || style.opacity === "0") {
+      return false;
+    }
+  } catch {
+    // ignore
+  }
+  return el.getClientRects().length > 0;
+}
+
+function classifyLinkPriority(href: string): number {
+  if (
+    /^\/(?:ar|en)\/?$/i.test(href) ||
+    /^\/(?:ar|en)\/(?:cart|s|search|wishlist|account(?:\/wishlist)?)(?:\/|\?|$)/i.test(href)
+  ) {
+    return 0;
+  }
+  if (/^\/(?:ar|en)\/c\//i.test(href)) return 1;
+  if (/^\/(?:ar|en)\/p\//i.test(href)) return 2;
+  return 4;
+}
+
+function collectLiveBtechDOM(): DOMElementsJSON | null {
+  try {
+    const liveFrame = document.getElementById("btech-live-frame") as HTMLIFrameElement | null;
+    if (!liveFrame) return null;
+    const frameDoc = liveFrame.contentDocument;
+    const frameWin = liveFrame.contentWindow;
+    if (!frameDoc || !frameDoc.body || !frameWin) return null;
+
+    const framePath = frameWin.location?.pathname || "";
+    const useFrameLoc = /^\/(?:ar|en)(?:\/|$)/i.test(framePath);
+    const rawPath = useFrameLoc ? framePath : window.location.pathname || "/ar";
+    const rawSearch = useFrameLoc ? frameWin.location.search || "" : window.location.search || "";
+    const sp = new URLSearchParams(rawSearch);
+    sp.delete("__frame");
+    const cleanUrl = rawPath + (sp.toString() ? `?${sp.toString()}` : "");
+    const title = (frameDoc.title || document.title || "").trim();
+    const baseOrigin = frameWin.location.origin || window.location.origin;
+
+    const linkByHref = new Map<
+      string,
+      { priority: number; node: InteractiveElementNode; visible: boolean }
+    >();
+    const controls: InteractiveElementNode[] = [];
+    let counter = 0;
+
+    const ensureJsId = (el: HTMLElement, prefix: string): string => {
+      const existing = el.getAttribute("data-js-id");
+      if (existing) return existing;
+      counter++;
+      const id = `${prefix}${counter}`;
+      try {
+        el.setAttribute("data-js-id", id);
+      } catch {
+        // ignore
+      }
+      return id;
+    };
+
+    // 1. Collect links across the entire live B.TECH page (including header/nav/main/footer)
+    const anchors = frameDoc.body.querySelectorAll<HTMLAnchorElement>("a[href]");
+    for (let i = 0; i < anchors.length; i++) {
+      const a = anchors[i];
+      const rawHref = a.getAttribute("href") || "";
+      const normHref = normalizeBtechHref(rawHref, baseOrigin);
+      if (!normHref) continue;
+
+      const visible = isRenderedVisible(a, frameWin);
+      const priority = classifyLinkPriority(normHref);
+      // Keep collapsed nav category/core links and offscreen carousel product links so route learning discovers them immediately
+      if (!visible && priority > 2) continue;
+
+      const textContent = getElementLabel(a);
+      const prev = linkByHref.get(normHref);
+      if (prev) {
+        // Prefer visible link or richer label for the same href
+        if (
+          (!prev.visible && visible) ||
+          (textContent.length > (prev.node.textContent || "").length && prev.visible === visible)
+        ) {
+          prev.visible = visible;
+          prev.node = {
+            jsId: ensureJsId(a, "a"),
+            tag: "a",
+            textContent: textContent || normHref,
+            href: normHref,
+          };
+        }
+        continue;
+      }
+
+      linkByHref.set(normHref, {
+        priority,
+        visible,
+        node: {
+          jsId: ensureJsId(a, "a"),
+          tag: "a",
+          textContent: textContent || normHref,
+          href: normHref,
+        },
+      });
+    }
+
+    // 2. Collect visible interactive controls (buttons, inputs, selects) on the active page
+    const ctrlEls = frameDoc.body.querySelectorAll<HTMLElement>(
+      'button, input:not([type="hidden"]), select, textarea, [role="button"]',
+    );
+    for (let i = 0; i < ctrlEls.length && controls.length < 40; i++) {
+      const el = ctrlEls[i];
+      if (!isRenderedVisible(el, frameWin)) continue;
+      const tag = el.tagName.toLowerCase();
+      const label = getElementLabel(el);
+      const testId = el.getAttribute("data-testid") || "";
+      if (!label && !testId) continue;
+
+      controls.push({
+        jsId: ensureJsId(el, tag === "button" ? "btn" : "el"),
+        tag,
+        textContent: label || testId,
+      });
+    }
+
+    const sortedLinks = Array.from(linkByHref.values())
+      .sort((a, b) => a.priority - b.priority)
+      .map((entry) => entry.node);
+
+    // Combine: Tier 0/1 nav & category links, Tier 2 product links, visible controls, then remaining links
+    const tier01 = sortedLinks.filter((n) => classifyLinkPriority(n.href || "") <= 1);
+    const tier2 = sortedLinks.filter((n) => classifyLinkPriority(n.href || "") === 2).slice(0, 60);
+    const tier4 = sortedLinks.filter((n) => classifyLinkPriority(n.href || "") > 2).slice(0, 25);
+
+    const interactiveElements: InteractiveElementNode[] = [
+      ...tier01,
+      ...tier2,
+      ...controls,
+      ...tier4,
+    ].slice(0, 180);
+
+    return {
+      ts: String(Date.now()),
+      url: cleanUrl,
+      title,
+      nIntr: interactiveElements.length,
+      interactiveElements,
+    };
+  } catch (err) {
+    console.warn("[Page Automation] collectLiveBtechDOM fallback:", err);
+    return null;
+  }
+}
+
+// ===== DOM Collection (live B.TECH iframe first, fallback to generic serializer) =====
 function collectDOM(): DOMElementsJSON {
-  return collectDOMSnapshot();
+  return collectLiveBtechDOM() || collectDOMSnapshot();
 }
 
 // ===== Action Execution (using siteAutomation) =====
@@ -556,15 +768,24 @@ function createIframeEmbed(): void {
       }
     }
 
-    // Handle ready signal - send initial DOM
+    // Handle ready signal - send initial DOM (plus a hydrated follow-up in case #btech-live-frame loads after #lk-embed-iframe)
     if (messageType === "lk-embed-ready") {
       console.log("[Page Automation] ✅ Iframe ready! Sending DOM...");
       iframeWindow = iframe.contentWindow;
-      // Send DOM after a delay to ensure everything is ready
-      setTimeout(() => {
+      const pushSnapshot = () => {
         const domData = collectDOM();
         lastDOMSnapshot = domData;
         sendDOMToIframe(domData);
+        return domData;
+      };
+      setTimeout(() => {
+        const first = pushSnapshot();
+        setTimeout(() => {
+          const second = pushSnapshot();
+          if ((first.nIntr || 0) === 0 && (second.nIntr || 0) === 0) {
+            setTimeout(pushSnapshot, 1800);
+          }
+        }, 1400);
       }, 300);
     }
 
@@ -593,17 +814,26 @@ function createIframeEmbed(): void {
             );
           }
 
-          setTimeout(() => {
-            const domData = collectDOM();
-            lastDOMSnapshot = domData;
-            sendDOMToIframe(domData);
-          }, 450);
-          if (action === "navigate" || action === "click_button") {
+          if (action === "navigate") {
+            // Let btech-frame-load / frame load push the real loaded page DOM; keep a fallback safety pass
             setTimeout(() => {
               const domData = collectDOM();
               lastDOMSnapshot = domData;
               sendDOMToIframe(domData);
-            }, 1400);
+            }, 1800);
+          } else {
+            setTimeout(() => {
+              const domData = collectDOM();
+              lastDOMSnapshot = domData;
+              sendDOMToIframe(domData);
+            }, 450);
+            if (action === "click_button") {
+              setTimeout(() => {
+                const domData = collectDOM();
+                lastDOMSnapshot = domData;
+                sendDOMToIframe(domData);
+              }, 1400);
+            }
           }
         })
         .catch((err) => {
@@ -733,12 +963,19 @@ function init(): void {
       scheduleIframeDOMSync(350);
     });
 
-    // Listen for btech-frame-load updates with debouncing
+    // Listen for btech-frame-load updates (and direct iframe load) with debouncing
     window.addEventListener("message", (event: MessageEvent) => {
       if (event.data && event.data.type === "btech-frame-load") {
-        scheduleIframeDOMSync(450, 1400);
+        scheduleIframeDOMSync(300, 1200);
       }
     });
+
+    const liveFrameEl = document.getElementById("btech-live-frame");
+    if (liveFrameEl) {
+      liveFrameEl.addEventListener("load", () => {
+        scheduleIframeDOMSync(350, 1300);
+      });
+    }
 
     // Create iframe
     createIframeEmbed();

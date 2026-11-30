@@ -99,8 +99,11 @@ export function useDOMChangeDetection({
       const data = domData as {
         url?: string | null;
         title?: string | null;
+        interactiveElements?: Array<{ href?: string | null }>;
       };
-      return `${data.url || ""}|${data.title || ""}`;
+      const els = Array.isArray(data.interactiveElements) ? data.interactiveElements : [];
+      const linkCount = els.filter((e) => Boolean(e && e.href)).length;
+      return `${data.url || ""}|${data.title || ""}|${linkCount}`;
     };
 
     const handleIframeDOMUpdated = (event: Event) => {

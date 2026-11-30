@@ -58,7 +58,7 @@ export function useAgentDetection({
 
         sendTimeout = setTimeout(async () => {
           try {
-            await sendDOMElementsRPC({ room, forceRefresh: false });
+            await sendDOMElementsRPC({ room, forceRefresh: true });
             console.log("[AGENT DETECTION] DOM elements RPC sent successfully");
           } catch (error) {
             console.error("[AGENT DETECTION] Error sending DOM RPC:", error);

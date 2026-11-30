@@ -837,7 +837,7 @@ export function buildHostShellHtml(
             var p = products[c] || {};
             var pName = pickLocalized(p.name, activeLang);
             var pBrand = pickLocalized(p.brand, activeLang);
-            var pUrl = pickLocalized(p.url, activeLang) || ("/" + activeLang + "/p/" + (p.id || p.productId || ""));
+            var pUrl = pickLocalized(p.url, activeLang) || ("/" + activeLang + "/p/" + (p.slug || p.id || p.productId || ""));
             var thumb = p.thumbnail || "";
             html +=
               '<td style="min-width:190px;">' +
@@ -887,7 +887,7 @@ export function buildHostShellHtml(
             var item = products[g] || {};
             var name = pickLocalized(item.name, activeLang);
             var brand = pickLocalized(item.brand, activeLang);
-            var url = pickLocalized(item.url, activeLang) || ("/" + activeLang + "/p/" + (item.id || item.productId || ""));
+            var url = pickLocalized(item.url, activeLang) || ("/" + activeLang + "/p/" + (item.slug || item.id || item.productId || ""));
             var priceObj = item.price || {};
             var disc = Number(priceObj.discountPercent) || 0;
             var finalTxt = formatEgp(priceObj.final, activeLang);
@@ -1188,7 +1188,7 @@ export function buildHostShellHtml(
     (function () {
       if (!window.__epTabAuthorized) return;
       var s = document.createElement("script");
-      s.src = "/page-automation.js?v=2";
+      s.src = "/page-automation.js?v=3";
       s.setAttribute("data-lk-sandbox-id", window.location.origin);
       document.body.appendChild(s);
     })();
@@ -1747,7 +1747,7 @@ function transformBtechHtml(html: string, locale: "ar" | "en"): string {
       window.addEventListener("DOMContentLoaded", function () {
         if (!document.querySelector('script[src^="/page-automation.js"]')) {
           var s = document.createElement("script");
-          s.src = "/page-automation.js?v=2";
+          s.src = "/page-automation.js?v=3";
           s.setAttribute("data-lk-sandbox-id", window.location.origin);
           document.body.appendChild(s);
         }

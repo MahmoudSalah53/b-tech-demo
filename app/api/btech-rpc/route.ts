@@ -367,23 +367,33 @@ async function fetchActiveCartAndFavourites(session: BtechAuthSession): Promise<
 async function resolveOfferingForProduct(
   session: BtechAuthSession,
   payload: Record<string, unknown>,
+  timeoutMs = 4500,
 ): Promise<{
   offeringId: string | null;
   hasStock: boolean;
   variantData?: Record<string, unknown>;
 }> {
-  const productId = String(
-    payload.product_id || extractProductIdFromUrl(payload.url) || "",
-  ).trim();
+  const candidates = Array.from(
+    new Set(
+      [
+        payload.product_id,
+        payload.slug,
+        extractProductIdFromUrl(payload.url),
+        payload.sku,
+      ]
+        .map((v) => String(v || "").trim())
+        .filter(Boolean),
+    ),
+  );
   const urlOfferingId = extractOfferingIdFromUrl(payload.url);
 
-  if (productId) {
+  for (const candidate of candidates) {
     const vRes = await btechApiFetch(
-      `/blackbird/api/v2/product/variant/${encodeURIComponent(productId)}`,
+      `/blackbird/api/v2/product/variant/${encodeURIComponent(candidate)}`,
       session,
-      { localizationCode: 0, timeoutMs: 4500 },
+      { localizationCode: 0, timeoutMs },
     );
-    if (vRes.ok && vRes.data) {
+    if (vRes.ok && vRes.data && (vRes.data.offering_id || vRes.data.slug || vRes.data.variant_id)) {
       const offeringId =
         urlOfferingId ||
         (typeof vRes.data.offering_id === "string" ? vRes.data.offering_id : null);
@@ -408,6 +418,9 @@ function findMatchingCartItem(
   )
     .trim()
     .toLowerCase();
+  const payloadSlug = String(payload.slug || "")
+    .trim()
+    .toLowerCase();
   const sku = String(payload.sku || "")
     .trim()
     .toLowerCase();
@@ -420,6 +433,7 @@ function findMatchingCartItem(
     const itemSku = String(item.sku || "").toLowerCase();
     return (
       (productId && (vId === productId || slug === productId || offId === productId)) ||
+      (payloadSlug && (slug === payloadSlug || vId === payloadSlug)) ||
       (urlOfferingId && offId === urlOfferingId) ||
       (sku && itemSku && itemSku === sku)
     );
@@ -908,6 +922,38 @@ export async function POST(request: Request) {
           .map((r) => r.value!);
 
         return makeJsonResponse({ prices }, freshSetCookie);
+      }
+
+      case "resolve_product": {
+        const resolved = await resolveOfferingForProduct(session, payload, 2400);
+        const vData = resolved.variantData;
+        const slug =
+          vData && typeof vData.slug === "string" && vData.slug.trim()
+            ? vData.slug.trim()
+            : null;
+        const variantId =
+          vData && typeof vData.variant_id === "string" && vData.variant_id.trim()
+            ? vData.variant_id.trim()
+            : null;
+        const sku =
+          vData && typeof vData.sku === "string" && vData.sku.trim()
+            ? vData.sku.trim()
+            : null;
+
+        if (!slug && !variantId) {
+          return makeJsonResponse({ ok: false, reason: "not_found" }, freshSetCookie);
+        }
+
+        return makeJsonResponse(
+          {
+            ok: true,
+            slug: slug || variantId,
+            product_id: variantId,
+            offering_id: resolved.offeringId,
+            sku,
+          },
+          freshSetCookie,
+        );
       }
 
       default:

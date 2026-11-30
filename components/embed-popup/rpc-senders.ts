@@ -63,40 +63,86 @@ function toRelativeSiteUrl(rawUrl: string | null | undefined): string {
   }
 }
 
-function compactElements(
+interface SpecDomElement {
+  jsId: string;
+  tag: string;
+  textContent: string;
+  href?: string;
+}
+
+function normalizeSpecElements(
   nodes: InteractiveElementNode[] | undefined,
-  url: string,
-  title: string,
-): Array<{ jsid: string; tag: string; text: string }> {
+): SpecDomElement[] {
   if (!Array.isArray(nodes) || nodes.length === 0) return [];
 
-  const result: Array<{ jsid: string; tag: string; text: string }> = [];
-  let bytes = new Blob([JSON.stringify({ url, title, elements: [] })]).size;
+  const result: SpecDomElement[] = [];
 
   for (const node of nodes) {
     const raw = node as unknown as Record<string, unknown>;
-    const jsid = String(raw.jsid || raw.jsId || raw.id || "").trim();
-    const tag = String(raw.tag || raw.tagName || "").toLowerCase().trim();
-    const text = String(
-      raw.text || raw.label || raw.ariaLabel || raw.placeholder || raw.title || "",
+    const jsId = String(raw.jsId || raw.jsid || raw.id || "").trim();
+    const tag = String(raw.tag || raw.tagName || "").toLowerCase().trim() || "element";
+    const href =
+      typeof raw.href === "string" && raw.href.trim() ? raw.href.trim() : undefined;
+    const textContent = String(
+      raw.textContent ||
+        raw.text ||
+        raw.label ||
+        raw.ariaLabel ||
+        raw.placeholder ||
+        raw.title ||
+        "",
     )
       .replace(/\s+/g, " ")
       .trim()
-      .slice(0, 80);
+      .slice(0, 100);
 
-    if (!jsid && !text) continue;
+    if (!jsId && !textContent && !href) continue;
 
-    const item = { jsid, tag: tag || "element", text };
-    const itemBytes = new Blob([JSON.stringify(item)]).size + 2;
-    if (bytes + itemBytes > MAX_DOM_PAYLOAD_BYTES) {
-      break;
-    }
+    const item: SpecDomElement = {
+      jsId: jsId || `el${result.length + 1}`,
+      tag,
+      textContent,
+      ...(href ? { href } : {}),
+    };
     result.push(item);
-    bytes += itemBytes;
-    if (result.length >= 60) break;
+    if (result.length >= 180) break;
   }
 
   return result;
+}
+
+function byteSize(obj: unknown): number {
+  const json = JSON.stringify(obj);
+  if (typeof TextEncoder !== "undefined") {
+    return new TextEncoder().encode(json).length;
+  }
+  return new Blob([json]).size;
+}
+
+function splitElementsIntoChunks(
+  elements: SpecDomElement[],
+  baseMeta: { ts: string; url: string; title: string; nIntr: number },
+): SpecDomElement[][] {
+  const chunks: SpecDomElement[][] = [];
+  let current: SpecDomElement[] = [];
+  const baseBytes = byteSize({ ...baseMeta, interactiveElements: [] });
+  let currentBytes = baseBytes;
+
+  for (const el of elements) {
+    const elBytes = byteSize(el) + 2;
+    if (current.length > 0 && currentBytes + elBytes > MAX_DOM_PAYLOAD_BYTES) {
+      chunks.push(current);
+      current = [el];
+      currentBytes = baseBytes + elBytes;
+    } else {
+      current.push(el);
+      currentBytes += elBytes;
+    }
+  }
+  if (current.length > 0) {
+    chunks.push(current);
+  }
+  return chunks;
 }
 
 async function getDOMElements({
@@ -224,23 +270,42 @@ export async function sendDOMElementsRPC({
   const domElementsJson = await getDOMElements({ forceRefresh });
   const url = toRelativeSiteUrl(domElementsJson?.url);
   const title = (domElementsJson?.title || document.title || "").trim();
-  const elements = compactElements(
-    domElementsJson?.interactiveElements,
-    url,
-    title,
-  );
+  const elements = normalizeSpecElements(domElementsJson?.interactiveElements);
+  const linkCount = elements.filter((e) => Boolean(e.href)).length;
 
-  const payload = { url, title, elements };
-  console.log(
-    `[DOM ELEMENTS RPC] → performRpc("dom_elements") url=${url}, elements=${elements.length}`,
-  );
+  const singlePayload = { url, title, elements };
 
   try {
-    const reply = await callAssistantRpc(room, "dom_elements", payload, {
-      responseTimeout: rpcTimeout,
-      maxAttempts: 10,
-    });
-    console.log("[DOM ELEMENTS RPC] ← Reply:", reply);
+    if (byteSize(singlePayload) <= MAX_DOM_PAYLOAD_BYTES) {
+      console.log(
+        `[DOM ELEMENTS RPC] → performRpc("dom_elements") url=${url}, elements=${elements.length} (links=${linkCount})`,
+      );
+      const reply = await callAssistantRpc(room, "dom_elements", singlePayload, {
+        responseTimeout: rpcTimeout,
+        maxAttempts: 10,
+      });
+      console.log("[DOM ELEMENTS RPC] ← Reply:", reply);
+      return;
+    }
+
+    // Large page: send in chunks sharing the same `ts` and full `nIntr` per B.TECH spec
+    const ts = String(Date.now());
+    const nIntr = elements.length;
+    const chunks = splitElementsIntoChunks(elements, { ts, url, title, nIntr });
+    console.log(
+      `[DOM ELEMENTS RPC] → performRpc("dom_elements") chunked url=${url}, nIntr=${nIntr} (links=${linkCount}), chunks=${chunks.length}`,
+    );
+
+    let lastReply: Record<string, unknown> | null = null;
+    for (const chunk of chunks) {
+      lastReply = await callAssistantRpc(
+        room,
+        "dom_elements",
+        { ts, url, title, nIntr, interactiveElements: chunk },
+        { responseTimeout: rpcTimeout, maxAttempts: 10 },
+      );
+    }
+    console.log("[DOM ELEMENTS RPC] ← Reply:", lastReply);
   } catch (error) {
     console.warn(
       "[DOM ELEMENTS RPC] Failed:",

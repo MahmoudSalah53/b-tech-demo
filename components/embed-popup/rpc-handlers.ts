@@ -50,13 +50,8 @@ const isIframeMode = (): boolean =>
   typeof window !== "undefined" && window.__iframeMode === true;
 
 function detectActiveLang(hintUrl?: string): "ar" | "en" {
-  const fromHint = String(hintUrl || "");
-  if (/^\/en(?:\/|$|\?)/i.test(fromHint) || /btech\.com\/en(?:\/|$|\?)/i.test(fromHint)) {
-    return "en";
-  }
-  if (/^\/ar(?:\/|$|\?)/i.test(fromHint) || /btech\.com\/ar(?:\/|$|\?)/i.test(fromHint)) {
-    return "ar";
-  }
+  // Prefer the shopper's current browsing language first so a catalogue product path
+  // like "/en/p/<slug>" doesn't unexpectedly flip an Arabic session to English.
   if (typeof window !== "undefined") {
     const iframeDomUrl = window.__iframeDOMData?.url || "";
     if (/\/en(?:\/|$|\?)/i.test(iframeDomUrl)) return "en";
@@ -64,7 +59,38 @@ function detectActiveLang(hintUrl?: string): "ar" | "en" {
     if (/^\/en(?:\/|$)/i.test(window.location.pathname)) return "en";
     if (/^\/ar(?:\/|$)/i.test(window.location.pathname)) return "ar";
   }
+  const fromHint = String(hintUrl || "");
+  if (/^\/en(?:\/|$|\?)/i.test(fromHint) || /btech\.com\/en(?:\/|$|\?)/i.test(fromHint)) {
+    return "en";
+  }
+  if (/^\/ar(?:\/|$|\?)/i.test(fromHint) || /btech\.com\/ar(?:\/|$|\?)/i.test(fromHint)) {
+    return "ar";
+  }
   return "ar";
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function extractProductSegmentFromUrl(rawUrl: string): string {
+  if (!rawUrl) return "";
+  const m = rawUrl.match(/\/p\/([^/?#]+)/i);
+  if (!m?.[1]) return "";
+  try {
+    return decodeURIComponent(m[1]).trim();
+  } catch {
+    return m[1].trim();
+  }
+}
+
+function extractCategorySegmentFromUrl(rawUrl: string): string {
+  if (!rawUrl) return "";
+  const m = rawUrl.match(/\/c\/([^/?#]+)/i);
+  if (!m?.[1]) return "";
+  try {
+    return decodeURIComponent(m[1]).trim();
+  } catch {
+    return m[1].trim();
+  }
 }
 
 function isCheckoutTarget(page?: string, url?: string): boolean {
@@ -158,6 +184,7 @@ function resolveBtechNavigateUrl(payload: Record<string, unknown>): {
   mode: "checkout" | "cart" | "url";
   url?: string;
   lang: "ar" | "en";
+  needsProductSlugResolve?: boolean;
 } {
   const rawUrl = String(payload.url ?? payload.route ?? "").trim();
   const page = String(payload.page ?? "").trim().toLowerCase();
@@ -175,17 +202,52 @@ function resolveBtechNavigateUrl(payload: Record<string, unknown>): {
     return { mode: "url", url: `/${lang}`, lang };
   }
 
-  if (page === "product") {
+  if (page === "product" || /\/p\/[^/?#]+/i.test(rawUrl)) {
+    const explicitSlug = String(payload.slug || "").trim();
+    const urlSeg = extractProductSegmentFromUrl(rawUrl);
     const productId = String(payload.product_id || "").trim();
-    if (rawUrl && /\/p\//i.test(rawUrl)) {
-      return { mode: "url", url: rawUrl, lang };
+    const sku = String(payload.sku || "").trim();
+
+    // Preserve any existing ?offering_id= if present on rawUrl
+    let offeringQuery = "";
+    if (rawUrl) {
+      try {
+        const parsed = new URL(rawUrl, "https://btech.com");
+        const off = parsed.searchParams.get("offering_id");
+        if (off) offeringQuery = `?offering_id=${encodeURIComponent(off)}`;
+      } catch {
+        // ignore
+      }
     }
-    if (productId) {
-      return { mode: "url", url: `/${lang}/p/${encodeURIComponent(productId)}`, lang };
+
+    // B.TECH product pages require the product `slug` (not UUID `product_id`, which 404s for most products).
+    if (explicitSlug && !UUID_RE.test(explicitSlug)) {
+      return {
+        mode: "url",
+        url: `/${lang}/p/${encodeURIComponent(explicitSlug)}${offeringQuery}`,
+        lang,
+      };
+    }
+    if (urlSeg && !UUID_RE.test(urlSeg)) {
+      return {
+        mode: "url",
+        url: `/${lang}/p/${encodeURIComponent(urlSeg)}${offeringQuery}`,
+        lang,
+      };
+    }
+
+    const fallbackSeg = explicitSlug || urlSeg || productId || sku;
+    if (fallbackSeg) {
+      return {
+        mode: "url",
+        url: `/${lang}/p/${encodeURIComponent(fallbackSeg)}${offeringQuery}`,
+        lang,
+        needsProductSlugResolve: true,
+      };
     }
   }
 
-  if (page === "search" || /(?:^|\/)search(?:\/|\?|#|$)/i.test(rawUrl)) {
+  if (page === "search" || /(?:^|\/)(?:search|s)(?:\/|\?|#|$)/i.test(rawUrl)) {
     let query = String(payload.query || "").trim();
     if (!query && rawUrl) {
       try {
@@ -201,11 +263,9 @@ function resolveBtechNavigateUrl(payload: Record<string, unknown>): {
     return { mode: "url", url: target, lang };
   }
 
-  if (page === "category") {
-    const category = String(payload.category || "").trim();
-    if (rawUrl && /\/c\//i.test(rawUrl)) {
-      return { mode: "url", url: rawUrl, lang };
-    }
+  if (page === "category" || /\/c\/[^/?#]+/i.test(rawUrl)) {
+    const category =
+      String(payload.category || "").trim() || extractCategorySegmentFromUrl(rawUrl);
     if (category) {
       return { mode: "url", url: `/${lang}/c/${encodeURIComponent(category)}`, lang };
     }
@@ -265,7 +325,26 @@ export const rpcHandlers = {
         return JSON.stringify({ ok: true });
       }
 
-      const targetUrl = resolved.url || `/${resolved.lang}`;
+      let targetUrl = resolved.url || `/${resolved.lang}`;
+
+      // When only a UUID product_id (or sku) was provided without a real slug, resolve B.TECH's real slug
+      // so we never navigate to a broken /p/<uuid> page.
+      if (resolved.needsProductSlugResolve) {
+        try {
+          const prodInfo = await callBtechRpcServer("resolve_product", payload);
+          const resolvedSlug =
+            prodInfo && typeof prodInfo.slug === "string" && prodInfo.slug.trim()
+              ? prodInfo.slug.trim()
+              : "";
+          if (resolvedSlug) {
+            targetUrl = `/${resolved.lang}/p/${encodeURIComponent(resolvedSlug)}`;
+            console.log("[NAVIGATE RPC] Resolved product UUID → slug:", targetUrl);
+          }
+        } catch (err) {
+          console.warn("[NAVIGATE RPC] Product slug resolve fallback failed:", err);
+        }
+      }
+
       const res = await runParentAction("navigate", { url: targetUrl }, () => {
         const ok = SiteAutomation.navigate(targetUrl);
         return { ok, success: ok };
