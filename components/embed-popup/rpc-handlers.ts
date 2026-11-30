@@ -15,7 +15,16 @@ declare global {
       data: Record<string, unknown>,
     ) => Promise<Record<string, unknown>>;
     __btechShowProducts?: (payload: Record<string, unknown>) => boolean;
-    __btechOpenCart?: () => boolean;
+    __btechOpenCart?: () =>
+      | Promise<{ ok: boolean; reason?: string } | boolean>
+      | { ok: boolean; reason?: string }
+      | boolean;
+    __btechClosePanel?: (
+      panel: string,
+    ) =>
+      | Promise<{ ok: boolean; reason?: string } | boolean>
+      | { ok: boolean; reason?: string }
+      | boolean;
     __btechRefreshStore?: (hint?: { totalQuantity?: number }) => void;
     __btechSetLocation?: (
       region: { id: number; nameEn: string; nameAr: string },
@@ -318,11 +327,22 @@ export const rpcHandlers = {
       }
 
       if (resolved.mode === "cart") {
-        await runParentAction("open_cart", { lang: resolved.lang }, () => {
-          window.__btechOpenCart?.();
-          return { ok: true };
+        const res = await runParentAction("open_cart", { lang: resolved.lang }, async () => {
+          if (typeof window.__btechOpenCart === "function") {
+            const r = await window.__btechOpenCart();
+            return typeof r === "boolean"
+              ? { ok: r, ...(r ? {} : { reason: "drawer_did_not_open" }) }
+              : r;
+          }
+          return { ok: false, reason: "cart_unavailable" };
         });
-        return JSON.stringify({ ok: true });
+        if (res.ok === true) {
+          return JSON.stringify({ ok: true });
+        }
+        return JSON.stringify({
+          ok: false,
+          reason: String(res.reason || res.error || "drawer_did_not_open"),
+        });
       }
 
       let targetUrl = resolved.url || `/${resolved.lang}`;
@@ -361,6 +381,37 @@ export const rpcHandlers = {
       return JSON.stringify({
         ok: false,
         reason: "navigation_failed",
+        message: error instanceof Error ? error.message : String(error),
+      });
+    }
+  },
+
+  close_panel: async (data: RpcInvocationData): Promise<string> => {
+    try {
+      const payload = parsePayload(data);
+      const panel = String(payload.panel || "popup").trim().toLowerCase();
+      console.log("[CLOSE_PANEL RPC] payload:", payload);
+      const res = await runParentAction("close_panel", { panel }, async () => {
+        if (typeof window.__btechClosePanel === "function") {
+          const r = await window.__btechClosePanel(panel);
+          return typeof r === "boolean"
+            ? { ok: r, ...(r ? {} : { reason: "not_open" }) }
+            : r;
+        }
+        return { ok: false, reason: "not_open" };
+      });
+      if (res.ok === true) {
+        return JSON.stringify({ ok: true });
+      }
+      return JSON.stringify({
+        ok: false,
+        reason: String(res.reason || "not_open"),
+      });
+    } catch (error) {
+      console.error("[CLOSE_PANEL RPC] Error:", error);
+      return JSON.stringify({
+        ok: false,
+        reason: "close_failed",
         message: error instanceof Error ? error.message : String(error),
       });
     }

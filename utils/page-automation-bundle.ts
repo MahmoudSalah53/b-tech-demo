@@ -373,9 +373,58 @@ async function executeAction(
       }
 
       case "open_cart": {
-        const win = window as unknown as { __btechOpenCart?: () => boolean };
-        const ok = win.__btechOpenCart ? win.__btechOpenCart() : false;
-        return { success: ok, ok };
+        const win = window as unknown as {
+          __btechOpenCart?: () =>
+            | Promise<{ ok: boolean; reason?: string } | boolean>
+            | { ok: boolean; reason?: string }
+            | boolean;
+        };
+        if (typeof win.__btechOpenCart !== "function") {
+          return { success: false, ok: false, reason: "cart_unavailable" };
+        }
+        const rawRes = await win.__btechOpenCart();
+        if (typeof rawRes === "boolean") {
+          return {
+            success: rawRes,
+            ok: rawRes,
+            ...(rawRes ? {} : { reason: "drawer_did_not_open" }),
+          };
+        }
+        const ok = rawRes?.ok === true;
+        return {
+          success: ok,
+          ok,
+          ...(!ok && rawRes?.reason ? { reason: rawRes.reason } : {}),
+        };
+      }
+
+      case "close_panel": {
+        const panel = String(data.panel || "popup").trim().toLowerCase();
+        const win = window as unknown as {
+          __btechClosePanel?: (
+            panel: string,
+          ) =>
+            | Promise<{ ok: boolean; reason?: string } | boolean>
+            | { ok: boolean; reason?: string }
+            | boolean;
+        };
+        if (typeof win.__btechClosePanel !== "function") {
+          return { success: false, ok: false, reason: "not_open" };
+        }
+        const rawRes = await win.__btechClosePanel(panel);
+        if (typeof rawRes === "boolean") {
+          return {
+            success: rawRes,
+            ok: rawRes,
+            ...(rawRes ? {} : { reason: "not_open" }),
+          };
+        }
+        const ok = rawRes?.ok === true;
+        return {
+          success: ok,
+          ok,
+          ...(!ok ? { reason: rawRes?.reason || "not_open" } : {}),
+        };
       }
 
       case "show_products": {
@@ -814,7 +863,9 @@ function createIframeEmbed(): void {
             );
           }
 
-          if (action === "navigate") {
+          if (action === "open_cart" || action === "close_panel") {
+            // Drawer/popup open & close do not change the URL; avoid unnecessary dom_elements pushes
+          } else if (action === "navigate") {
             // Let btech-frame-load / frame load push the real loaded page DOM; keep a fallback safety pass
             setTimeout(() => {
               const domData = collectDOM();

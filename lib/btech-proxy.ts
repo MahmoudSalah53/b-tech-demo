@@ -972,25 +972,313 @@ export function buildHostShellHtml(
       window.__btechCurrentUrl =
         "https://btech.com" + window.location.pathname + window.location.search + window.location.hash;
 
-      window.__btechOpenCart = function () {
-        if (typeof window.__btechCloseProducts === "function") {
-          window.__btechCloseProducts();
-        }
-        if (typeof window.__btechRefreshStore === "function") {
-          window.__btechRefreshStore({ forceActiveCartRefetch: true });
-        }
+      function isPanelElementVisible(el, win) {
+        if (!el || !el.isConnected) return false;
+        if (el.getAttribute("aria-hidden") === "true") return false;
+        if (el.getAttribute("data-state") === "closed") return false;
         try {
-          var frameDoc = frame && (frame.contentDocument || (frame.contentWindow && frame.contentWindow.document));
-          if (frameDoc) {
-            var cartBtn = frameDoc.querySelector('[data-testid="cart-trigger"]');
-            if (cartBtn && typeof cartBtn.click === "function") {
-              cartBtn.click();
+          var st = (win || window).getComputedStyle(el);
+          if (st.display === "none" || st.visibility === "hidden" || st.opacity === "0") {
+            return false;
+          }
+        } catch (e) {}
+        return el.getClientRects().length > 0;
+      }
+
+      function getLiveFrameContext() {
+        try {
+          var fWin = frame && frame.contentWindow;
+          var fDoc = frame && (frame.contentDocument || (fWin && fWin.document));
+          return { frameWin: fWin || null, frameDoc: fDoc || null };
+        } catch (e) {
+          return { frameWin: null, frameDoc: null };
+        }
+      }
+
+      function isCartDrawerOpen() {
+        var ctx = getLiveFrameContext();
+        if (!ctx.frameDoc) return false;
+        var drawer = ctx.frameDoc.querySelector('[data-testid="cart-drawer"]');
+        return Boolean(drawer && isPanelElementVisible(drawer, ctx.frameWin));
+      }
+
+      function waitUntil(predicate, timeoutMs, intervalMs) {
+        return new Promise(function (resolve) {
+          var start = Date.now();
+          function check() {
+            var ok = false;
+            try {
+              ok = Boolean(predicate());
+            } catch (e) {}
+            if (ok) {
+              resolve(true);
+              return;
+            }
+            if (Date.now() - start >= timeoutMs) {
+              resolve(false);
+              return;
+            }
+            setTimeout(check, intervalMs || 50);
+          }
+          check();
+        });
+      }
+
+      function isReactHydratedEl(el) {
+        if (!el) return false;
+        try {
+          var ks = Object.keys(el);
+          for (var i = 0; i < ks.length; i++) {
+            if (ks[i].indexOf("__reactFiber$") === 0 || ks[i].indexOf("__reactProps$") === 0) {
               return true;
             }
           }
         } catch (e) {}
-        var activeLang = detectLangFromPath(window.location.pathname);
-        return window.__btechLiveNavigate("/" + activeLang + "?cart=open", false);
+        return false;
+      }
+
+      window.__btechOpenCart = function () {
+        if (typeof window.__btechCloseProducts === "function") {
+          window.__btechCloseProducts();
+        }
+        closeCheckoutModal();
+
+        // Already open: refresh active cart and confirm immediately (never click trigger which could toggle it closed)
+        if (isCartDrawerOpen()) {
+          if (typeof window.__btechRefreshStore === "function") {
+            window.__btechRefreshStore({ forceActiveCartRefetch: true });
+          }
+          return Promise.resolve({ ok: true });
+        }
+
+        // Wait until cart-trigger exists AND React has hydrated its click handler before clicking
+        return waitUntil(function () {
+          var ctx = getLiveFrameContext();
+          var btn = ctx.frameDoc && ctx.frameDoc.querySelector('[data-testid="cart-trigger"]');
+          return Boolean(btn && isReactHydratedEl(btn));
+        }, 2000, 60).then(function () {
+          var ctx = getLiveFrameContext();
+          var cartBtn = ctx.frameDoc ? ctx.frameDoc.querySelector('[data-testid="cart-trigger"]') : null;
+          if (!cartBtn || typeof cartBtn.click !== "function") {
+            return { ok: false, reason: "cart_unavailable" };
+          }
+          try {
+            cartBtn.click();
+          } catch (e) {
+            return { ok: false, reason: "cart_click_failed" };
+          }
+          return waitUntil(isCartDrawerOpen, 900, 50).then(function (openedFirst) {
+            if (openedFirst) {
+              if (typeof window.__btechRefreshStore === "function") {
+                window.__btechRefreshStore({ forceActiveCartRefetch: true });
+              }
+              return { ok: true };
+            }
+            // Retry click once in case React attached listeners right after the first click
+            var ctx2 = getLiveFrameContext();
+            var retryBtn = ctx2.frameDoc ? ctx2.frameDoc.querySelector('[data-testid="cart-trigger"]') : null;
+            if (retryBtn && typeof retryBtn.click === "function") {
+              try {
+                retryBtn.click();
+              } catch (e) {}
+            }
+            return waitUntil(isCartDrawerOpen, 1400, 50).then(function (openedSecond) {
+              if (!openedSecond) {
+                return { ok: false, reason: "drawer_did_not_open" };
+              }
+              if (typeof window.__btechRefreshStore === "function") {
+                window.__btechRefreshStore({ forceActiveCartRefetch: true });
+              }
+              return { ok: true };
+            });
+          });
+        });
+      };
+
+      window.__btechClosePanel = function (panel) {
+        var kind = String(panel || "popup").trim().toLowerCase();
+
+        // 1. Close Cart Drawer
+        if (kind === "cart") {
+          if (!isCartDrawerOpen()) {
+            return Promise.resolve({ ok: false, reason: "not_open" });
+          }
+          var ctx = getLiveFrameContext();
+          var drawer = ctx.frameDoc && ctx.frameDoc.querySelector('[data-testid="cart-drawer"]');
+          var closeBtn =
+            drawer &&
+            (drawer.querySelector('[data-testid="drawer-header-close-button"]') ||
+              drawer.querySelector('button[aria-label="Close"], button[aria-label*="close" i], button[aria-label*="إغلاق"]'));
+
+          if (closeBtn && typeof closeBtn.click === "function") {
+            try {
+              closeBtn.click();
+            } catch (e) {}
+          } else if (ctx.frameDoc && ctx.frameWin) {
+            try {
+              var escEv = new ctx.frameWin.KeyboardEvent("keydown", {
+                key: "Escape",
+                code: "Escape",
+                keyCode: 27,
+                which: 27,
+                bubbles: true,
+                cancelable: true,
+              });
+              (drawer || ctx.frameDoc.body).dispatchEvent(escEv);
+            } catch (e) {}
+          }
+
+          return waitUntil(function () { return !isCartDrawerOpen(); }, 500, 50).then(function (closedFirst) {
+            if (closedFirst) return { ok: true };
+            // Fallback: dispatch Escape + click Radix backdrop if still open
+            var ctx2 = getLiveFrameContext();
+            if (ctx2.frameDoc && ctx2.frameWin) {
+              try {
+                var esc2 = new ctx2.frameWin.KeyboardEvent("keydown", {
+                  key: "Escape",
+                  code: "Escape",
+                  keyCode: 27,
+                  which: 27,
+                  bubbles: true,
+                  cancelable: true,
+                });
+                ctx2.frameDoc.dispatchEvent(esc2);
+                ctx2.frameDoc.body.dispatchEvent(esc2);
+              } catch (e) {}
+              try {
+                var backdrop = ctx2.frameDoc.querySelector('[data-state="open"][aria-hidden="true"]');
+                if (backdrop && typeof backdrop.click === "function") backdrop.click();
+              } catch (e) {}
+            }
+            return waitUntil(function () { return !isCartDrawerOpen(); }, 1200, 50).then(function (closed) {
+              return closed ? { ok: true } : { ok: false, reason: "close_failed" };
+            });
+          });
+        }
+
+        // 2. Close topmost popup (Host Shell overlays first, then B.TECH iframe popups/banners)
+        if (checkoutOverlay && checkoutOverlay.classList.contains("open")) {
+          closeCheckoutModal();
+          return Promise.resolve({ ok: true });
+        }
+
+        if (productsOverlay && productsOverlay.classList.contains("open")) {
+          if (typeof window.__btechCloseProducts === "function") {
+            window.__btechCloseProducts();
+          } else {
+            productsOverlay.classList.remove("open");
+          }
+          return Promise.resolve({ ok: true });
+        }
+
+        var pCtx = getLiveFrameContext();
+        if (!pCtx.frameDoc || !pCtx.frameWin) {
+          return Promise.resolve({ ok: false, reason: "not_open" });
+        }
+
+        var popupSelectors = [
+          '[role="dialog"]:not([data-testid="cart-drawer"])',
+          '[role="alertdialog"]',
+          '[aria-modal="true"]:not([data-testid="cart-drawer"])',
+          '[data-testid*="modal" i]',
+          '[data-testid*="popup" i]',
+          '[data-testid*="cookie" i]',
+          '[id*="cookie" i]',
+          '[class*="cookie" i]',
+          '[class*="newsletter" i]',
+        ].join(", ");
+
+        var rawCandidates = Array.prototype.slice.call(pCtx.frameDoc.querySelectorAll(popupSelectors));
+        var visiblePopups = rawCandidates.filter(function (el) {
+          if (!isPanelElementVisible(el, pCtx.frameWin)) return false;
+          if (el.getAttribute("data-testid") === "cart-drawer") return false;
+          if (el.closest && el.closest('[data-testid="cart-drawer"]')) return false;
+          return true;
+        });
+
+        if (visiblePopups.length === 0) {
+          return Promise.resolve({ ok: false, reason: "not_open" });
+        }
+
+        // Pick topmost popup (highest z-index, breaking ties by last in DOM)
+        var topPopup = visiblePopups[visiblePopups.length - 1];
+        var topZ = -1;
+        for (var vp = 0; vp < visiblePopups.length; vp++) {
+          try {
+            var z = parseInt(pCtx.frameWin.getComputedStyle(visiblePopups[vp]).zIndex || "0", 10);
+            if (!isNaN(z) && z >= topZ) {
+              topZ = z;
+              topPopup = visiblePopups[vp];
+            }
+          } catch (e) {}
+        }
+
+        var popupCloseBtn =
+          topPopup.querySelector(
+            'button[aria-label="Close"], button[aria-label*="close" i], button[aria-label*="إغلاق"], button[aria-label*="dismiss" i], [data-testid*="close" i], button[title*="close" i]'
+          );
+
+        if (!popupCloseBtn) {
+          var innerBtns = topPopup.querySelectorAll("button, [role='button']");
+          for (var ib = 0; ib < innerBtns.length; ib++) {
+            var bTxt = (innerBtns[ib].innerText || innerBtns[ib].textContent || "").trim().toLowerCase();
+            if (
+              bTxt === "×" ||
+              bTxt === "✕" ||
+              bTxt === "x" ||
+              bTxt === "close" ||
+              bTxt === "إغلاق" ||
+              bTxt === "اغلاق" ||
+              bTxt === "no thanks" ||
+              bTxt === "لا شكراً" ||
+              bTxt === "لا شكرا" ||
+              bTxt === "reject" ||
+              bTxt === "رفض"
+            ) {
+              popupCloseBtn = innerBtns[ib];
+              break;
+            }
+          }
+        }
+
+        if (popupCloseBtn && typeof popupCloseBtn.click === "function") {
+          try {
+            popupCloseBtn.click();
+          } catch (e) {}
+        } else {
+          try {
+            var escPop = new pCtx.frameWin.KeyboardEvent("keydown", {
+              key: "Escape",
+              code: "Escape",
+              keyCode: 27,
+              which: 27,
+              bubbles: true,
+              cancelable: true,
+            });
+            topPopup.dispatchEvent(escPop);
+            pCtx.frameDoc.dispatchEvent(escPop);
+          } catch (e) {}
+        }
+
+        return waitUntil(function () { return !isPanelElementVisible(topPopup, pCtx.frameWin); }, 450, 50).then(function (closed1) {
+          if (closed1) return { ok: true };
+          try {
+            var escPop2 = new pCtx.frameWin.KeyboardEvent("keydown", {
+              key: "Escape",
+              code: "Escape",
+              keyCode: 27,
+              which: 27,
+              bubbles: true,
+              cancelable: true,
+            });
+            topPopup.dispatchEvent(escPop2);
+            pCtx.frameDoc.dispatchEvent(escPop2);
+            pCtx.frameDoc.body.dispatchEvent(escPop2);
+          } catch (e) {}
+          return waitUntil(function () { return !isPanelElementVisible(topPopup, pCtx.frameWin); }, 1000, 50).then(function (closed2) {
+            return closed2 ? { ok: true } : { ok: false, reason: "close_failed" };
+          });
+        });
       };
 
       window.__btechRefreshStore = function (hint) {
@@ -1188,7 +1476,7 @@ export function buildHostShellHtml(
     (function () {
       if (!window.__epTabAuthorized) return;
       var s = document.createElement("script");
-      s.src = "/page-automation.js?v=3";
+      s.src = "/page-automation.js?v=4";
       s.setAttribute("data-lk-sandbox-id", window.location.origin);
       document.body.appendChild(s);
     })();
@@ -1747,7 +2035,7 @@ function transformBtechHtml(html: string, locale: "ar" | "en"): string {
       window.addEventListener("DOMContentLoaded", function () {
         if (!document.querySelector('script[src^="/page-automation.js"]')) {
           var s = document.createElement("script");
-          s.src = "/page-automation.js?v=3";
+          s.src = "/page-automation.js?v=4";
           s.setAttribute("data-lk-sandbox-id", window.location.origin);
           document.body.appendChild(s);
         }
