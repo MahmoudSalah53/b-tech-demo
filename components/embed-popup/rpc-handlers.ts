@@ -91,15 +91,102 @@ function extractProductSegmentFromUrl(rawUrl: string): string {
   }
 }
 
-function extractCategorySegmentFromUrl(rawUrl: string): string {
+function extractCategoryPathFromUrl(rawUrl: string): string {
   if (!rawUrl) return "";
-  const m = rawUrl.match(/\/c\/([^/?#]+)/i);
+  const m = rawUrl.match(/\/c\/([^?#]+)/i);
   if (!m?.[1]) return "";
-  try {
-    return decodeURIComponent(m[1]).trim();
-  } catch {
-    return m[1].trim();
+  return m[1]
+    .split("/")
+    .map((seg) => {
+      try {
+        return decodeURIComponent(seg).trim();
+      } catch {
+        return seg.trim();
+      }
+    })
+    .filter(Boolean)
+    .join("/");
+}
+
+function encodePathSegments(pathStr: string): string {
+  return pathStr
+    .split("/")
+    .map((seg) => seg.trim())
+    .filter(Boolean)
+    .map((seg) => encodeURIComponent(seg))
+    .join("/");
+}
+
+function normalizeCartPayload(rawCart: unknown): {
+  items: Array<{ product_id: string; sku: string; quantity: number; price?: number }>;
+  favourites: Array<{ product_id: string }>;
+} | null {
+  if (!rawCart || typeof rawCart !== "object") return null;
+  const obj = rawCart as Record<string, unknown>;
+  const rawItems = Array.isArray(obj.items) ? obj.items : [];
+  const rawFavs = Array.isArray(obj.favourites) ? obj.favourites : [];
+
+  const items = rawItems
+    .map((it) => {
+      if (!it || typeof it !== "object") return null;
+      const rec = it as Record<string, unknown>;
+      const product_id = String(rec.product_id || "").trim();
+      const sku = String(rec.sku || product_id).trim();
+      const qtyNum = Number(rec.quantity);
+      const quantity = Number.isFinite(qtyNum) && qtyNum > 0 ? Math.round(qtyNum) : 1;
+      const priceNum = rec.price !== undefined && rec.price !== null ? Number(rec.price) : NaN;
+      if (!product_id && !sku) return null;
+      return {
+        product_id: product_id || sku,
+        sku: sku || product_id,
+        quantity,
+        ...(Number.isFinite(priceNum) ? { price: priceNum } : {}),
+      };
+    })
+    .filter((x): x is { product_id: string; sku: string; quantity: number; price?: number } => x !== null);
+
+  const favourites = rawFavs
+    .map((f) => {
+      if (!f || typeof f !== "object") return null;
+      const pid = String((f as Record<string, unknown>).product_id || "").trim();
+      return pid ? { product_id: pid } : null;
+    })
+    .filter((x): x is { product_id: string } => x !== null);
+
+  return { items, favourites };
+}
+
+/**
+ * Strictly formats an action RPC reply per the B.TECH assistant contract:
+ * - Success MUST be exact boolean `"ok": true` with NO `"error"` field.
+ * - Failure MUST be exact boolean `"ok": false` with `"reason"` and optional `"message"`, NO `"error"` field.
+ */
+function formatActionReply(
+  raw: Record<string, unknown> | null | undefined,
+  defaultFailReason: string,
+  options: { includeCart?: boolean } = {},
+): string {
+  const rec = raw && typeof raw === "object" ? raw : {};
+  const hasErrorKey = typeof rec.error === "string" && rec.error.trim().length > 0;
+
+  if (rec.ok === true && !hasErrorKey) {
+    const out: Record<string, unknown> = { ok: true };
+    if (options.includeCart && rec.cart) {
+      const normalizedCart = normalizeCartPayload(rec.cart);
+      if (normalizedCart) {
+        out.cart = normalizedCart;
+      }
+    }
+    return JSON.stringify(out);
   }
+
+  const reason = String(rec.reason || defaultFailReason).trim() || defaultFailReason;
+  const msg = typeof rec.message === "string" && rec.message.trim() ? rec.message.trim() : undefined;
+  return JSON.stringify({
+    ok: false,
+    reason,
+    ...(msg ? { message: msg } : {}),
+  });
 }
 
 function isCheckoutTarget(page?: string, url?: string): boolean {
@@ -272,11 +359,20 @@ function resolveBtechNavigateUrl(payload: Record<string, unknown>): {
     return { mode: "url", url: target, lang };
   }
 
-  if (page === "category" || /\/c\/[^/?#]+/i.test(rawUrl)) {
-    const category =
-      String(payload.category || "").trim() || extractCategorySegmentFromUrl(rawUrl);
-    if (category) {
-      return { mode: "url", url: `/${lang}/c/${encodeURIComponent(category)}`, lang };
+  if (page === "category" || /\/c\/[^?#]+/i.test(rawUrl)) {
+    const urlCategoryPath = extractCategoryPathFromUrl(rawUrl);
+    const payloadCategory = String(payload.category || "").trim();
+    // Prefer nested category path from rawUrl (e.g. "large-home-appliances/refrigerators") when available
+    const chosenCategory =
+      urlCategoryPath && urlCategoryPath.includes("/")
+        ? urlCategoryPath
+        : payloadCategory || urlCategoryPath;
+    if (chosenCategory) {
+      return {
+        mode: "url",
+        url: `/${lang}/c/${encodePathSegments(chosenCategory)}`,
+        lang,
+      };
     }
   }
 
@@ -370,12 +466,16 @@ export const rpcHandlers = {
         return { ok, success: ok };
       });
 
-      const ok = res.ok === true || res.success === true;
-      return JSON.stringify(
-        ok
-          ? { ok: true }
-          : { ok: false, reason: "navigation_failed", message: String(res.error || "") },
-      );
+      const ok = (res.ok === true || res.success === true) && !res.error;
+      if (ok) {
+        return JSON.stringify({ ok: true });
+      }
+      const failMsg = typeof res.message === "string" && res.message.trim() ? res.message.trim() : undefined;
+      return JSON.stringify({
+        ok: false,
+        reason: String(res.reason || "navigation_failed"),
+        ...(failMsg ? { message: failMsg } : {}),
+      });
     } catch (error) {
       console.error("[NAVIGATE RPC] Error:", error);
       return JSON.stringify({
@@ -400,13 +500,7 @@ export const rpcHandlers = {
         }
         return { ok: false, reason: "not_open" };
       });
-      if (res.ok === true) {
-        return JSON.stringify({ ok: true });
-      }
-      return JSON.stringify({
-        ok: false,
-        reason: String(res.reason || "not_open"),
-      });
+      return formatActionReply(res, "not_open");
     } catch (error) {
       console.error("[CLOSE_PANEL RPC] Error:", error);
       return JSON.stringify({
@@ -422,7 +516,7 @@ export const rpcHandlers = {
       const payload = parsePayload(data);
       console.log("[ADD_TO_CART RPC] payload:", payload);
       const result = await callBtechRpcServer("add_to_cart", payload);
-      return JSON.stringify(result);
+      return formatActionReply(result, "store_error", { includeCart: true });
     } catch (error) {
       console.error("[ADD_TO_CART RPC] Error:", error);
       return JSON.stringify({
@@ -438,7 +532,7 @@ export const rpcHandlers = {
       const payload = parsePayload(data);
       console.log("[UPDATE_CART_QUANTITY RPC] payload:", payload);
       const result = await callBtechRpcServer("update_cart_quantity", payload);
-      return JSON.stringify(result);
+      return formatActionReply(result, "store_error", { includeCart: true });
     } catch (error) {
       console.error("[UPDATE_CART_QUANTITY RPC] Error:", error);
       return JSON.stringify({
@@ -454,7 +548,7 @@ export const rpcHandlers = {
       const payload = parsePayload(data);
       console.log("[REMOVE_FROM_CART RPC] payload:", payload);
       const result = await callBtechRpcServer("remove_from_cart", payload);
-      return JSON.stringify(result);
+      return formatActionReply(result, "store_error", { includeCart: true });
     } catch (error) {
       console.error("[REMOVE_FROM_CART RPC] Error:", error);
       return JSON.stringify({
@@ -468,9 +562,8 @@ export const rpcHandlers = {
   get_cart: async (): Promise<string> => {
     try {
       const result = await callBtechRpcServer("get_cart", {});
-      const items = Array.isArray(result.items) ? result.items : [];
-      const favourites = Array.isArray(result.favourites) ? result.favourites : [];
-      return JSON.stringify({ items, favourites });
+      const normalized = normalizeCartPayload(result);
+      return JSON.stringify(normalized || { items: [], favourites: [] });
     } catch (error) {
       console.error("[GET_CART RPC] Error:", error);
       return JSON.stringify({ items: [], favourites: [] });
@@ -493,14 +586,7 @@ export const rpcHandlers = {
       const payload = parsePayload(data);
       console.log("[SET_LOCATION RPC] payload:", payload);
       const result = await callBtechRpcServer("set_location", payload);
-      if (result.ok === true) {
-        return JSON.stringify({ ok: true });
-      }
-      return JSON.stringify({
-        ok: false,
-        reason: String(result.reason || "unknown_city"),
-        ...(result.message ? { message: String(result.message) } : {}),
-      });
+      return formatActionReply(result, "unknown_city");
     } catch (error) {
       console.error("[SET_LOCATION RPC] Error:", error);
       return JSON.stringify({
@@ -520,11 +606,14 @@ export const rpcHandlers = {
         "count:",
         Array.isArray(payload.products) ? payload.products.length : 0,
       );
-      await runParentAction("show_products", payload, () => {
+      const res = await runParentAction("show_products", payload, () => {
         const ok = window.__btechShowProducts?.(payload) ?? false;
         return { ok };
       });
-      return JSON.stringify({ ok: true });
+      return formatActionReply(
+        { ok: (res.ok === true || res.success === true) && !res.error, reason: res.reason },
+        "render_failed",
+      );
     } catch (error) {
       console.error("[SHOW_PRODUCTS RPC] Error:", error);
       return JSON.stringify({
@@ -540,7 +629,7 @@ export const rpcHandlers = {
       const payload = parsePayload(data);
       console.log("[ADD_TO_FAVOURITES RPC] payload:", payload);
       const result = await callBtechRpcServer("add_to_favourites", payload);
-      return JSON.stringify(result);
+      return formatActionReply(result, "store_error");
     } catch (error) {
       console.error("[ADD_TO_FAVOURITES RPC] Error:", error);
       return JSON.stringify({
@@ -556,7 +645,7 @@ export const rpcHandlers = {
       const payload = parsePayload(data);
       console.log("[REMOVE_FROM_FAVOURITES RPC] payload:", payload);
       const result = await callBtechRpcServer("remove_from_favourites", payload);
-      return JSON.stringify(result);
+      return formatActionReply(result, "store_error");
     } catch (error) {
       console.error("[REMOVE_FROM_FAVOURITES RPC] Error:", error);
       return JSON.stringify({
